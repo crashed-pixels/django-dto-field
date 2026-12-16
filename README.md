@@ -293,6 +293,8 @@ accepts its Django base field's options, such as `null` and `blank`.
 Schema validation runs on assignment by default, including model construction.
 Set `DTOField(schema=Customer, validate_on_assignment=False)` on a field to defer validation until conversion
 or saving. In-place changes to a DTO or dictionary are checked on save.
+Both fields reject `NaN`, `Infinity`, and `-Infinity` with `DTOFieldError`, including
+in nested dictionaries, lists, and dataclasses. Only finite floats can be stored.
 SQL expressions bypass literal-value validation. DTO results are checked on load.
 Call `full_clean()` to run Django field validators; they receive the stored
 mapping or bytes.
