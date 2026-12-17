@@ -35,6 +35,7 @@ For Django developers who want to store structures in model fields but do not wa
 4. [Django Fields](#django-fields)
    1. [DTOField](#dtofield)
    2. [DTOBinaryField](#dtobinaryfield)
+   3. [Django fixtures](#django-fixtures)
 5. [Supported versions and databases](#supported-versions-and-databases)
 6. [Help and contribute](#help-and-contribute)
 7. [License](#license)
@@ -331,6 +332,27 @@ Define this model in `app/models.py`:
 - Inherits from Django's `BinaryField`.
 - Is not editable by default, as with Django's `BinaryField`; set `editable=True` to include it in ModelForms.
   
+### Django fixtures
+
+Use **JSON** fixtures for models that contain `DTOField` or `DTOBinaryField`.
+The fixture contains ordinary nested JSON objects for both fields, even when
+the database stores the value as bytes. A nullable DTO field is represented
+as JSON `null`. For example, replace `app_label.ModelName` with your model:
+
+```sh
+python manage.py dumpdata app_label.ModelName --format=json --output=records.json
+python manage.py loaddata records.json
+```
+
+Django's built-in XML fixture format is not supported for non-null DTO fields.
+`DTOField` can be written to XML, but reading it back fails: Django's XML
+deserializer expects the native JSON field to return text from `to_python()`,
+whereas the DTO field converts and validates values. Writing a non-null
+`DTOBinaryField` to XML fails because the DTO field returns a mapping for
+fixtures, while the native binary XML path expects text. Native `JSONField`
+and `BinaryField` support their normal XML round trips. Use JSON rather than
+trying to re-encode the mapping or reusing a native-field XML fixture.
+
 ## Supported versions and databases
 
 - Python 3.10–3.14.
