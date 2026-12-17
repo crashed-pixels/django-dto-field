@@ -11,12 +11,14 @@ from django.core.serializers.base import DeserializationError
 from django.db.migrations.state import ModelState, ProjectState
 from django.db.migrations.writer import MigrationWriter
 
-from dict_field.adapters import MappingAdapter, MessageSchema
+from dict_field.adapters import MappingAdapter, Message, MessageSchema
 from dict_field.models import (
     Address,
+    CustomModel,
     DataclassModel,
     DictModel,
     MappingModel,
+    NullableModel,
     OptOutModel,
     Order,
     UserDTO,
@@ -55,6 +57,45 @@ def test_dumpdata_loaddata_restores_deleted_rows(model, tmp_path):
     call_command("loaddata", str(fixture), verbosity=0)
     restored = model.objects.get(pk=primary_key)
     assert restored.binary == restored.json == payload
+
+
+@pytest.mark.parametrize(
+    ("model", "payload", "dto"),
+    (
+        (
+            DataclassModel,
+            {"identifier": 1, "address": {"city": "London"}},
+            UserDTO(1, Address("London")),
+        ),
+        (CustomModel, {"identifier": 7}, Message(7)),
+        (NullableModel, None, None),
+    ),
+)
+def test_json_fixture_serializes_mapping_without_reload(
+    model, payload, dto, django_assert_num_queries
+):
+    instance = model(**dict.fromkeys(("binary", "json"), payload))
+
+    def serialize_fields():
+        with django_assert_num_queries(0):
+            fixture = serializers.serialize("json", [instance])
+        return fixture, json.loads(fixture)[0]["fields"]
+
+    _, before_save = serialize_fields()
+    assert before_save == dict.fromkeys(("binary", "json"), payload)
+    instance.save()
+    fixture, after_save = serialize_fields()
+    assert after_save == before_save
+    assert instance.binary is payload and instance.json is payload
+
+    restored = next(serializers.deserialize("json", fixture)).object
+    assert restored.binary == restored.json == dto
+    instance.full_clean()
+    _, after_clean = serialize_fields()
+    assert after_clean == before_save
+    instance.refresh_from_db()
+    _, after_reload = serialize_fields()
+    assert after_reload == before_save
 
 
 def test_invalid_fixture_rolls_back_preceding_valid_record(tmp_path):
