@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Updated the JSON null regression test to distinguish JSON `null` from SQL `NULL` and avoid the deprecated exact lookup on Django 6.1, #77
+
 ## [1.1.0] 2026-10-17
 
 ### Added
