@@ -196,10 +196,13 @@ class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
         super().run_validators(self._prepare(value))
 
     def value_to_string(self, obj: models.Model) -> Any:  # noqa: WPS110
+        """Serialize a DTO or assigned mapping without replacing the field value."""
         instance = self.value_from_object(obj)
         if instance is None:
             return None
         with field_errors():
+            if isinstance(instance, dict) and not self.converter.is_instance(instance):
+                instance = self.converter.from_data(instance)
             return self.converter.to_data(instance)
 
     def formfield(self, **kwargs: Any) -> forms.Field | None:
