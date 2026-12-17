@@ -96,3 +96,18 @@ class NativeJSONModel(models.Model):
 
 class LengthModel(models.Model):
     binary = DTOBinaryField(max_length=10, editable=True)
+
+
+@dataclass
+class Measurement:
+    value: float
+
+
+@dataclass
+class Series:
+    readings: list[Measurement]
+
+
+class SeriesModel(models.Model):
+    binary = DTOBinaryField(schema=Series)
+    json = DTOField(schema=Series)
