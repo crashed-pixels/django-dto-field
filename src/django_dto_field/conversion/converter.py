@@ -1,11 +1,24 @@
 """Coordinate DTO adapters independently of Django and database storage."""
 
 from dataclasses import is_dataclass
+from math import isfinite
 from typing import Any, Generic, TypeGuard
 
 from django_dto_field.adapters.base import DTO, DTOAdapter
 from django_dto_field.adapters.msgspec import MsgspecAdapter
 from django_dto_field.exceptions.base import DTOValidationError
+
+
+def _validate_floats(member: object) -> None:
+    """Reject floats that JSON encoders may silently replace with ``null``."""
+    if isinstance(member, float) and not isfinite(member):
+        raise DTOValidationError("Float values must be finite (no NaN or infinity).")
+    if isinstance(member, dict):
+        for child in member.values():
+            _validate_floats(child)
+    elif isinstance(member, (list, tuple)):
+        for child in member:
+            _validate_floats(child)
 
 
 class DTOConverter(Generic[DTO]):
@@ -53,4 +66,8 @@ class DTOConverter(Generic[DTO]):
                     f"Expected {expected} DTO, but {given} is given.",
                 )
             raise DTOValidationError("DTO data must be a JSON object.")
+        try:
+            _validate_floats(payload)
+        except RecursionError as error:
+            raise DTOValidationError("DTO nesting limit exceeded.") from error
         return self._adapter.from_data(payload)

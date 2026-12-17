@@ -111,3 +111,10 @@ def test_storage_encoding_errors_are_library_exceptions():
     with pytest.raises(SerializationError) as error:
         BinaryStorage().encode({"bad": object()})
     assert isinstance(error.value.__cause__, TypeError)
+
+
+def test_recursive_mapping_raises_library_error_during_float_validation():
+    payload = {}
+    payload["nested"] = payload
+    with pytest.raises(DTOError, match="nesting"):
+        DTOConverter(dict).from_data(payload)
