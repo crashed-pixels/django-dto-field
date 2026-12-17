@@ -315,11 +315,19 @@ def test_nullable_form_accepts_null():
 
 def test_json_null_expression_retains_native_json_semantics():
     field = NullableModel._meta.get_field("json")
-    instance = NullableModel.objects.create(json=models.Value(None, output_field=field))
-    instance.refresh_from_db()
-    assert instance.json is None
-    assert NullableModel.objects.filter(json=None).exists()
-    assert not NullableModel.objects.filter(json__isnull=True).exists()
+    json_null = NullableModel.objects.create(
+        json=models.Value(None, output_field=field)
+    )
+    sql_null = NullableModel.objects.create(json=None)
+    json_null.refresh_from_db()
+    sql_null.refresh_from_db()
+    assert json_null.json is None
+    assert sql_null.json is None
+
+    exact_null = models.JSONNull() if hasattr(models, "JSONNull") else None
+    assert NullableModel.objects.get(json=exact_null) == json_null
+    assert NullableModel.objects.get(json__isnull=True) == sql_null
+    assert NullableModel.objects.get(json__isnull=False) == json_null
 
 
 def test_dataclass_json_expression_annotation():
