@@ -94,6 +94,10 @@ class NativeJSONModel(models.Model):
     payload = models.JSONField()
 
 
+class NativeBinaryModel(models.Model):
+    payload = models.BinaryField()
+
+
 class LengthModel(models.Model):
     binary = DTOBinaryField(max_length=10, editable=True)
 
