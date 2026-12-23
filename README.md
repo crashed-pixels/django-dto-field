@@ -184,6 +184,8 @@ and apply migrations, then run the database operations in the Django shell.
 {'kind': 'signup'}
 ```
 
+Mapping keys are stored as strings, so a key such as `1` is written as `"1"` and keeps working. If two distinct keys of one mapping would share the same string form, for example `1` and `"1"` in the same dictionary, the field raises `DTOFieldError` instead of silently keeping only one of the values. The message names the affected mapping, including mappings nested in sequences and dataclass members.
+
 ## Supported DTO types
 
 The default adapter supports dataclasses and dictionaries. Dataclasses require an explicit, importable `schema` class. Dictionaries have no declared member schema, but the field still checks that they can be converted to JSON-compatible data.
