@@ -33,6 +33,15 @@ class DTODeferredAttribute(DeferredAttribute):
             field.to_python(value)
         instance.__dict__[field.attname] = value
 
+    def __delete__(self, instance: models.Model) -> None:
+        field_name = self.field.attname
+        try:
+            del instance.__dict__[field_name]
+        except KeyError as exc:
+            raise AttributeError(
+                f"'{type(instance).__name__}' object has no attribute '{field_name}'"
+            ) from exc
+
 
 class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
     """Core logic for handling DTOs in Django fields.

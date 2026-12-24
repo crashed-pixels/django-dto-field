@@ -368,3 +368,49 @@ def test_custom_adapter_rejects_invalid_orm_writes(field_name):
     instance = CustomModel.objects.create(**dict.fromkeys(FIELD_NAMES, Message(7)))
     with pytest.raises(ValidationError):
         CustomModel.objects.filter(pk=instance.pk).update(**{field_name: Message(-1)})
+
+
+@pytest.mark.parametrize("field_name", FIELD_NAMES)
+def test_delete_loaded_attribute_restores_deferred_loading(
+    field_name, django_assert_num_queries
+):
+    obj = DictModel.objects.create(**{field_name: {"x": 1}})
+    with django_assert_num_queries(0):
+        delattr(obj, field_name)
+    assert field_name not in obj.__dict__
+
+    with django_assert_num_queries(1):
+        assert getattr(obj, field_name) == {"x": 1}
+    with django_assert_num_queries(0):
+        assert getattr(obj, field_name) == {"x": 1}
+
+    with django_assert_num_queries(0):
+        delattr(obj, field_name)
+    with pytest.raises(AttributeError):
+        delattr(obj, field_name)
+
+    setattr(obj, field_name, {"x": 2})
+    with django_assert_num_queries(0):
+        assert getattr(obj, field_name) == {"x": 2}
+    delattr(obj, field_name)
+    with django_assert_num_queries(1):
+        assert getattr(obj, field_name) == {"x": 1}
+
+
+@pytest.mark.parametrize("field_name", FIELD_NAMES)
+def test_delete_nullable_and_deferred_attributes(field_name, django_assert_num_queries):
+    nullable = NullableModel.objects.create(**{field_name: None})
+    with django_assert_num_queries(0):
+        delattr(nullable, field_name)
+    with django_assert_num_queries(1):
+        assert getattr(nullable, field_name) is None
+
+    deferred = DictModel.objects.defer(field_name).get(pk=DictModel.objects.create(**{field_name: {"d": 1}}).pk)
+    with pytest.raises(AttributeError):
+        delattr(deferred, field_name)
+    assert getattr(deferred, field_name) == {"d": 1}
+
+    only_pk = DictModel.objects.only("pk").get(pk=deferred.pk)
+    with pytest.raises(AttributeError):
+        delattr(only_pk, field_name)
+    assert getattr(only_pk, field_name) == {"d": 1}
