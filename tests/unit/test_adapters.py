@@ -1,11 +1,13 @@
 from dataclasses import dataclass
 from typing import Annotated
+from unittest.mock import patch
 
 import msgspec
 import pytest
 from dict_field.adapters import MappingAdapter, Message, MessageAdapter, MessageSchema
 from dict_field.models import Address
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.db.migrations.writer import MigrationWriter
 
 from django_dto_field.adapters.msgspec import MsgspecAdapter
@@ -43,6 +45,19 @@ def test_strict_adapter_checks_dataclasses_inside_containers():
     assert StrictMsgspecAdapter(dict).from_data({"tags": []}) == {"tags": []}
 
 
+def test_strict_adapter_rechecks_mutated_members_after_schema_reuse():
+    adapter = StrictMsgspecAdapter(Directory)
+    address = {"city": "Paris"}
+    payload = {"entries": {"office": [[1, address], [2, address]]}}
+    adapter.from_data(payload)
+    address["extra"] = None
+    with pytest.raises(DTOValidationError) as error:
+        adapter.from_data(payload)
+    assert (
+        str(error.value) == "Unknown dataclass field: $.entries['office'][0][1].extra"
+    )
+
+
 def test_explicit_adapter_decouples_schema_from_dto_type():
     converter = DTOConverter(MessageSchema, adapter=MessageAdapter)
     message = Message(7)
@@ -74,6 +89,58 @@ def test_custom_adapter_dump_is_validated_even_for_mutated_instances():
     with pytest.raises(DTOValidationError) as error:
         converter.to_data(message)
     assert isinstance(error.value.__cause__, ValueError)
+
+
+@pytest.fixture
+def counting_adapter():
+    dumps = []
+
+    class CountingAdapter(MessageAdapter):
+        def to_data(self, instance):
+            dumps.append(instance.identifier)
+            return super().to_data(instance)
+
+    return CountingAdapter, dumps
+
+
+@pytest.mark.parametrize("field_class", [DTOBinaryField, DTOField])
+def test_save_dumps_once_and_revalidates_on_each_write(field_class, counting_adapter):
+    adapter, dumps = counting_adapter
+    field = field_class(schema=MessageSchema, adapter=adapter)
+    message = Message(7)
+    field.get_db_prep_save(message, connection)
+    assert dumps == [7]
+
+    message.identifier = -1
+    with pytest.raises(DTOFieldError) as error:
+        field.get_db_prep_save(message, connection)
+    assert isinstance(error.value.__cause__, DTOValidationError)
+    assert dumps == [7, -1]
+
+
+@pytest.mark.parametrize(
+    "field_class, expected",
+    [(DTOField, {"identifier": 7}), (DTOBinaryField, b'{"identifier":7}')],
+)
+@pytest.mark.parametrize("as_mapping", [False, True])
+def test_clean_shares_one_dump_with_validators(
+    field_class, expected, as_mapping, counting_adapter
+):
+    adapter, dumps = counting_adapter
+    validated = []
+    field = field_class(
+        schema=MessageSchema, adapter=adapter, validators=[validated.append]
+    )
+    message = Message(7)
+    cleaned = field.clean({"identifier": 7} if as_mapping else message, None)
+    assert cleaned == message
+    assert validated == [expected]
+    assert dumps == [7]
+
+    cleaned.identifier = -1
+    with pytest.raises(DTOFieldError):
+        field.clean(cleaned, None)
+    assert validated == [expected]
 
 
 def test_converter_checks_common_shape_and_instance_requirements():
@@ -136,6 +203,26 @@ class KeyBag:
     payload: dict
 
 
+def test_repeated_dataclasses_share_field_inspection_within_one_dump():
+    from dataclasses import fields
+
+    rows = [KeyBag({"name": "Ada"}), KeyBag({"name": "Max"})]
+    with patch("django_dto_field.adapters.msgspec.fields", wraps=fields) as inspect:
+        data = DTOConverter(dict).to_data({"rows": rows})
+    assert data["rows"][1] == {"payload": {"name": "Max"}}
+    assert inspect.call_count == 1
+    rows[1].payload = {1: True, "1": False}
+    with pytest.raises(SerializationError) as error:
+        DTOConverter(dict).to_data({"rows": rows})
+    assert "['rows'][1].payload" in str(error.value)
+
+
+def test_parent_collision_precedes_nested_collision():
+    payload = {"nested": {2: "a", "2": "b"}, 1: True, "1": False}
+    with pytest.raises(SerializationError, match="in the DTO collides"):
+        DTOConverter(dict).to_data(payload)
+
+
 @pytest.mark.parametrize(
     ("payload",),
     [({1: "first", "1": "second"},), ({"1": "second", 1: "first"},)],
@@ -152,6 +239,26 @@ def test_nested_key_collision_names_the_affected_mapping():
     with pytest.raises(SerializationError) as error:
         converter.to_data({"rows": ({1: "a", "1": "b"},)})
     assert "['rows'][0]" in str(error.value)
+
+
+def test_valid_values_do_not_require_formatting_key_paths():
+    class Label(str):
+        def __repr__(self):
+            raise AssertionError("Unexpected path formatting for a valid value")
+
+    payload = {Label("name"): "Ada", Label("rows"): [{"count": 1}]}
+    assert DTOConverter(dict).to_data(payload) == {
+        "name": "Ada",
+        "rows": [{"count": 1}],
+    }
+
+
+def test_collision_after_scalar_items_keeps_the_full_path():
+    converter = DTOConverter(dict)
+    payload = {"rows": [None, True, 1.5, {"nested": {1: "a", "1": "b"}}]}
+    with pytest.raises(SerializationError) as error:
+        converter.to_data(payload)
+    assert "['rows'][3]['nested']" in str(error.value)
 
 
 def test_dataclass_key_collision_names_the_member():

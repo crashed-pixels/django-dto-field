@@ -61,11 +61,15 @@ We use a `Makefile` to standardize development workflows. Python tools run throu
 | Command | Description |
 | :--- | :--- |
 | `make test` | Run all unit and Django E2E tests with statement/branch coverage (alias for `make unit`). |
+| `make benchmark` | Compare [field performance](benchmarks/README.md) on in-memory SQLite. Prints medians and interquartile ranges by operation and payload size. |
 | `make e2e` | Run Django E2E tests on the selected database (SQLite by default), without parallel workers or the coverage gate. Uses already-installed dependencies. |
 | `make typing` | Run strict `mypy` type checks on the `src` directory. |
 | `make lint` | Run Ruff lint/format checks on source and tests, plus docstring-presence and WPS checks on source. |
 | `make format` | Apply Ruff's available automatic fixes and format source and tests. |
 | `make all-checks` | Clean caches and coverage output, then run linting, typing, and tests (recommended before a PR). |
+
+To save timings, payload sizes and conversion allocation peaks locally, run
+`PYTEST_ADDOPTS=--benchmark-json=benchmark.json make benchmark`.
 
 The E2E test app is unmigrated: Django creates its tables from the current
 models when pytest sets up the test database. Changes to test models do not

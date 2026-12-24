@@ -1,16 +1,20 @@
 """Validate dictionaries and nested dataclasses with :mod:`msgspec`."""
 
+from collections.abc import Iterable
 from dataclasses import fields, is_dataclass
 from typing import Any, Generic, TypeGuard, cast
 
 import msgspec
 
 from django_dto_field.adapters.base import DTO
+from django_dto_field.adapters.paths import Path, format_path
 from django_dto_field.exceptions.base import (
     DTOValidationError,
     SchemaError,
     SerializationError,
 )
+
+_SCALAR_TYPES = (str, int, bool, float, type(None))
 
 
 def _string_key(key: object) -> str:
@@ -19,17 +23,7 @@ def _string_key(key: object) -> str:
     return cast(str, next(iter(converted)))
 
 
-def _mapping_path(path: str, key: object) -> str:
-    """Append a mapping key to the dotted path used in collision messages."""
-    return f"{path}[{key!r}]"
-
-
-def _child_path(path: str, segment: str) -> str:
-    """Append a dataclass member name to the dotted path."""
-    return f"{path}.{segment}" if path else segment
-
-
-def _check_kind_keys(mapping: dict[Any, Any], path: str) -> None:  # noqa: WPS210
+def _check_kind_keys(mapping: dict[Any, Any], path: Path) -> None:  # noqa: WPS210
     """Reject mappings whose distinct keys share one string representation."""
     titles: dict[str, object] = {key: key for key in mapping if isinstance(key, str)}
     for key in mapping:
@@ -38,7 +32,7 @@ def _check_kind_keys(mapping: dict[Any, Any], path: str) -> None:  # noqa: WPS21
         text = _string_key(key)
         if text in titles:
             existing = titles[text]  # noqa: WPS529
-            location = path or "the DTO"
+            location = format_path(path) or "the DTO"
             message = (
                 f"Key {key!r} in {location} collides with {existing!r} after "
                 "string conversion."
@@ -47,25 +41,53 @@ def _check_kind_keys(mapping: dict[Any, Any], path: str) -> None:  # noqa: WPS21
         titles[text] = key
 
 
-def _check_container(node: object, path: str) -> None:
-    """Walk a sequence or dataclass looking for lost keys."""
-    if isinstance(node, (list, tuple)):
-        for index, child in enumerate(node):
-            _check_nested_keys(child, f"{path}[{index}]")
-    elif is_dataclass(node) and not isinstance(node, type):
-        for field in fields(node):
-            member = getattr(node, field.name)
-            _check_nested_keys(member, _child_path(path, field.name))
+def _is_scalar(node: object) -> bool:
+    """Skip only built-in leaves; subclasses can carry dataclass fields."""
+    return type(node) in _SCALAR_TYPES  # noqa: WPS516
 
 
-def _check_nested_keys(node: object, path: str) -> None:
-    """Walk dictionaries, sequences, and dataclasses looking for lost keys."""
-    if isinstance(node, dict):
-        _check_kind_keys(node, path)
-        for key, child in node.items():
-            _check_nested_keys(child, _mapping_path(path, key))
-    else:
-        _check_container(node, path)
+def _check_mapping(node: dict[Any, Any], path: Path) -> bool:
+    """Check parent keys first and skip a second pass over flat JSON objects."""
+    nested = False
+    for key, child in node.items():
+        if not isinstance(key, str):
+            _check_kind_keys(node, path)
+            return True
+        if not _is_scalar(child):
+            nested = True
+    return nested
+
+
+class _KeyCheck:
+    """Reuse field names only for the duration of one DTO dump."""
+
+    def __init__(self) -> None:
+        self._names: dict[int, tuple[str, ...]] = {}
+
+    def check(self, node: object, path: Path = ()) -> None:
+        if isinstance(node, dict):
+            if _check_mapping(node, path):
+                self._children(node.items(), path)
+        elif isinstance(node, (list, tuple)):
+            self._children(enumerate(node), path)
+        elif is_dataclass(node) and not isinstance(node, type):
+            self._dataclass(node, path)
+
+    def _children(self, pairs: Iterable[tuple[object, object]], path: Path) -> None:
+        for key, child in pairs:
+            if not _is_scalar(child):
+                self.check(child, (*path, ("key", key)))
+
+    def _dataclass(self, node: Any, path: Path) -> None:
+        identity = id(type(node))
+        names = self._names.get(identity)
+        if names is None:
+            names = tuple(field.name for field in fields(node))
+            self._names[identity] = names
+        for name in names:
+            member = getattr(node, name)
+            if not _is_scalar(member):
+                self.check(member, (*path, ("member", name)))
 
 
 class MsgspecAdapter(Generic[DTO]):
@@ -93,7 +115,7 @@ class MsgspecAdapter(Generic[DTO]):
     def to_data(self, instance: DTO) -> dict[str, Any]:
         """Convert dataclass members to JSON-compatible values."""
         try:  # noqa: WPS229
-            _check_nested_keys(instance, "")
+            _KeyCheck().check(instance)
             return cast(dict[str, Any], msgspec.to_builtins(instance, str_keys=True))
         except (TypeError, ValueError, RecursionError) as error:
             raise SerializationError(str(error)) from error

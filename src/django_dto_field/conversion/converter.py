@@ -1,5 +1,6 @@
 """Coordinate DTO adapters independently of Django and database storage."""
 
+from collections.abc import Iterable
 from dataclasses import is_dataclass
 from math import isfinite
 from typing import Any, Generic, TypeGuard
@@ -9,16 +10,29 @@ from django_dto_field.adapters.msgspec import MsgspecAdapter
 from django_dto_field.exceptions.base import DTOValidationError
 
 
-def _validate_floats(member: object) -> None:
-    """Reject floats that JSON encoders may silently replace with ``null``."""
-    if isinstance(member, float) and not isfinite(member):
+def _validate_container(child: object) -> None:
+    """Descend into values of mappings and sequences."""
+    if isinstance(child, dict):
+        _validate_floats(child.values())
+    elif isinstance(child, (list, tuple)):
+        _validate_floats(child)
+
+
+def _require_finite(number: float) -> None:
+    if not isfinite(number):
         raise DTOValidationError("Float values must be finite (no NaN or infinity).")
-    if isinstance(member, dict):
-        for child in member.values():
-            _validate_floats(child)
-    elif isinstance(member, (list, tuple)):
-        for child in member:
-            _validate_floats(child)
+
+
+def _validate_floats(members: Iterable[object]) -> None:
+    """Reject floats that JSON encoders may silently replace with ``null``."""
+    for child in members:
+        kind = type(child)
+        if kind is int or kind is str or kind is bool or child is None:
+            continue
+        if isinstance(child, float):
+            _require_finite(child)
+        else:
+            _validate_container(child)
 
 
 class DTOConverter(Generic[DTO]):
@@ -67,7 +81,7 @@ class DTOConverter(Generic[DTO]):
                 )
             raise DTOValidationError("DTO data must be a JSON object.")
         try:
-            _validate_floats(payload)
+            _validate_floats(payload.values())
         except RecursionError as error:
             raise DTOValidationError("DTO nesting limit exceeded.") from error
         return self._adapter.from_data(payload)

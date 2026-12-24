@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection, models
 
 from django_dto_field.exceptions.base import DTOError
-from django_dto_field.exceptions.django import DTOFieldError
+from django_dto_field.exceptions.django import DTOFieldError, field_errors
 from django_dto_field.fields.binary import DTOBinaryField
 from django_dto_field.fields.json import DTOField
 
@@ -17,6 +17,14 @@ class User:
 
 
 FIELDS = [DTOBinaryField, DTOField]
+
+
+def test_reusable_error_boundary_preserves_unrelated_exceptions():
+    boundary = field_errors()
+    with boundary:
+        pass
+    with pytest.raises(ValueError, match="other"), boundary:
+        raise ValueError("other")
 
 
 def test_json_field_uses_new_public_name_in_migrations():
@@ -114,6 +122,33 @@ def test_django_null_and_blank_validation(field_class, value, code):
 def test_binary_encoded_values_are_decoded(encoded):
     field = DTOBinaryField(schema=User)
     assert field.to_python(encoded) == User(1)
+
+
+@pytest.mark.parametrize("field_class", FIELDS)
+def test_write_respects_overridden_to_python(field_class):
+    class CustomField(field_class):
+        def to_python(self, value):
+            if value == User(-1):
+                raise ValidationError("Negative identifier")
+            return super().to_python(value)
+
+    field = CustomField(schema=User, null=True)
+    with pytest.raises(ValidationError, match="Negative identifier"):
+        field.get_db_prep_save(User(-1), connection)
+    assert field.get_db_prep_save(None, connection) is None
+    assert field.get_db_prep_save(User(1), connection) is not None
+
+
+def test_clean_preserves_custom_validation_hooks():
+    class CustomField(DTOField):
+        def validate(self, value, model_instance):
+            super().validate(value, model_instance)
+            value.identifier += 1
+
+    validated = []
+    field = CustomField(schema=User, validators=[validated.append])
+    assert field.clean(User(1), None) == User(2)
+    assert validated == [{"identifier": 2}]
 
 
 def test_binary_malformed_json_is_rejected():
