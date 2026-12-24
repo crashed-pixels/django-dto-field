@@ -248,6 +248,12 @@ class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
         return converted, self.converter.to_data(converted)
 
     def _prepare(self, instance: Any) -> object:
+        if type(self).to_python is not DTOFieldMixin.to_python:
+            converted = self.to_python(instance)
+            if converted is None:
+                return None
+            with field_errors():
+                return self.storage.encode(self.converter.to_data(converted))
         if instance is None:
             return None
         with field_errors():

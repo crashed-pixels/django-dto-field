@@ -116,6 +116,21 @@ def test_binary_encoded_values_are_decoded(encoded):
     assert field.to_python(encoded) == User(1)
 
 
+@pytest.mark.parametrize("field_class", FIELDS)
+def test_write_respects_overridden_to_python(field_class):
+    class CustomField(field_class):
+        def to_python(self, value):
+            if value == User(-1):
+                raise ValidationError("Negative identifier")
+            return super().to_python(value)
+
+    field = CustomField(schema=User, null=True)
+    with pytest.raises(ValidationError, match="Negative identifier"):
+        field.get_db_prep_save(User(-1), connection)
+    assert field.get_db_prep_save(None, connection) is None
+    assert field.get_db_prep_save(User(1), connection) is not None
+
+
 def test_clean_preserves_custom_validation_hooks():
     class CustomField(DTOField):
         def validate(self, value, model_instance):
