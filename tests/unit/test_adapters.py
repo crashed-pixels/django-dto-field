@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import pytest
 from dict_field.adapters import MappingAdapter, Message, MessageAdapter, MessageSchema
 from django.core.exceptions import ValidationError
@@ -5,7 +7,11 @@ from django.db.migrations.writer import MigrationWriter
 
 from django_dto_field.adapters.msgspec import MsgspecAdapter
 from django_dto_field.conversion.converter import DTOConverter
-from django_dto_field.exceptions.base import DTOValidationError, SchemaError
+from django_dto_field.exceptions.base import (
+    DTOValidationError,
+    SchemaError,
+    SerializationError,
+)
 from django_dto_field.exceptions.django import DTOFieldError
 from django_dto_field.fields.binary import DTOBinaryField
 from django_dto_field.fields.json import DTOField
@@ -97,3 +103,46 @@ def test_builtin_adapter_can_be_selected_explicitly():
     field = DTOField(adapter=MsgspecAdapter)
     assert field.to_python({"a": 1}) == {"a": 1}
     assert field.deconstruct()[3]["adapter"] is MsgspecAdapter
+
+
+@dataclass
+class KeyBag:
+    payload: dict
+
+
+@pytest.mark.parametrize(
+    ("payload",),
+    [({1: "first", "1": "second"},), ({"1": "second", 1: "first"},)],
+)
+def test_dict_key_collisions_are_rejected_before_conversion(payload):
+    converter = DTOConverter(dict)
+    with pytest.raises(SerializationError) as error:
+        converter.to_data(payload)
+    assert "collides with" in str(error.value)
+
+
+def test_nested_key_collision_names_the_affected_mapping():
+    converter = DTOConverter(dict)
+    with pytest.raises(SerializationError) as error:
+        converter.to_data({"rows": ({1: "a", "1": "b"},)})
+    assert "['rows'][0]" in str(error.value)
+
+
+def test_dataclass_key_collision_names_the_member():
+    converter = DTOConverter(KeyBag)
+    with pytest.raises(SerializationError) as error:
+        converter.to_data(KeyBag(payload={1: "first", "1": "second"}))
+    assert "payload" in str(error.value)
+
+
+def test_unambiguous_keys_keep_their_converted_values():
+    converter = DTOConverter(dict)
+    assert converter.to_data({1: "first", 2: "second"}) == {"1": "first", "2": "second"}
+    assert converter.to_data({"5432": "port"}) == {"5432": "port"}
+
+
+def test_field_reports_key_collisions_as_a_django_error():
+    field = DTOField()
+    with pytest.raises(DTOFieldError) as error:
+        field.to_python({"nested": {1: "first", "1": "second"}})
+    assert isinstance(error.value.__cause__, SerializationError)
