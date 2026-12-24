@@ -31,9 +31,7 @@ def _child_path(path: str, segment: str) -> str:
 
 def _check_kind_keys(mapping: dict[Any, Any], path: str) -> None:
     """Reject mappings whose distinct keys share one string representation."""
-    titles: dict[str, object] = {
-        key: key for key in mapping if isinstance(key, str)
-    }
+    titles: dict[str, object] = {key: key for key in mapping if isinstance(key, str)}
     for key in mapping:
         if isinstance(key, str):
             continue
