@@ -1,11 +1,15 @@
 from dataclasses import dataclass
+from typing import Annotated
 
+import msgspec
 import pytest
 from dict_field.adapters import MappingAdapter, Message, MessageAdapter, MessageSchema
+from dict_field.models import Address
 from django.core.exceptions import ValidationError
 from django.db.migrations.writer import MigrationWriter
 
 from django_dto_field.adapters.msgspec import MsgspecAdapter
+from django_dto_field.adapters.strict import StrictMsgspecAdapter
 from django_dto_field.conversion.converter import DTOConverter
 from django_dto_field.exceptions.base import (
     DTOValidationError,
@@ -15,6 +19,28 @@ from django_dto_field.exceptions.base import (
 from django_dto_field.exceptions.django import DTOFieldError
 from django_dto_field.fields.binary import DTOBinaryField
 from django_dto_field.fields.json import DTOField
+
+
+@dataclass
+class Directory:
+    entries: (
+        dict[str, list[tuple[int, Annotated[Address, msgspec.Meta(title="Home")]]]]
+        | None
+    )
+
+
+def test_strict_adapter_checks_dataclasses_inside_containers():
+    adapter = StrictMsgspecAdapter(Directory)
+    address = {"city": "London"}
+    payload = {"entries": {"home": [[1, address]]}}
+    assert adapter.from_data(payload) == Directory({"home": [(1, Address("London"))]})
+    assert adapter.from_data({"entries": None}) == Directory(None)
+    address["zip"] = 33
+    with pytest.raises(DTOValidationError) as error:
+        adapter.from_data(payload)
+    assert "entries['home'][0][1].zip" in str(error.value)
+    assert StrictMsgspecAdapter(dict).from_data(payload) == payload
+    assert StrictMsgspecAdapter(dict).from_data({"tags": []}) == {"tags": []}
 
 
 def test_explicit_adapter_decouples_schema_from_dto_type():

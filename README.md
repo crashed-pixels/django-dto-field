@@ -192,6 +192,26 @@ The default adapter supports dataclasses and dictionaries. Dataclasses require a
 
 If you would like support for another DTO type, please open an issue in the [issue tracker](https://github.com/crashed-pixels/django-dto-field/issues). You can also provide an importable `adapter=` class implementing `DTOAdapter` from `django_dto_field.adapters.base`. Pull requests are welcome!
 
+### Unknown fields during schema changes
+
+By default in 1.x, both `DTOField` and `DTOBinaryField` check dataclass member types but ignore unknown keys. During a rolling deployment or after a rollback, an older worker can read a customer with new fields such as `v2` and `address.zip`. Calling `save()` on that model writes the older DTO back without those fields, even if the worker never edited the customer.
+
+To reject unknown dataclass fields, enable `StrictMsgspecAdapter` on workers **before** newer versions start writing new keys. Keep it enabled in any version you might roll back to.
+
+```python
+from django.db import models
+from django_dto_field.adapters.strict import StrictMsgspecAdapter
+from django_dto_field.fields.binary import DTOBinaryField
+from django_dto_field.fields.json import DTOField
+from app.my_dto import Customer
+
+class Order(models.Model):
+    customer = DTOField(schema=Customer, adapter=StrictMsgspecAdapter)
+    snapshot = DTOBinaryField(schema=Customer, adapter=StrictMsgspecAdapter)
+```
+
+Django records the adapter in migrations. Reading an incompatible DTO or writing a mapping with an unknown member raises `DTOFieldError` with a path such as `$.address.zip`. Dictionary keys remain unrestricted. Older workers will be unable to load incompatible rows, so deploy readers that understand new fields before writing them. The check only examines the supplied data; it cannot detect concurrent changes to a row loaded earlier.
+
 ### User-defined adapters
 
 A custom adapter allows you to use DTO types beyond those supported by the default `MsgspecAdapter`, which handles dictionaries and dataclasses. It defines how DTO instances are recognized, converted into JSON-compatible dictionaries, and reconstructed from stored data.
