@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Added `make benchmark` and SQLite reference measurements comparing native Django fields, DTO fields and `StrictMsgspecAdapter` across three payload sizes, #80
+- Added `make benchmark` to compare native Django fields, DTO fields and `StrictMsgspecAdapter` across three payload sizes on SQLite, #80
 
 - `DTOField` and `DTOBinaryField` now accept `adapter=StrictMsgspecAdapter` to reject unknown dataclass fields and report their paths during reads and writes. The default adapter still ignores unknown fields, #72
 

@@ -31,8 +31,8 @@ DTO_TEST_DB ?= sqlite
 
 .PHONY: benchmark
 benchmark:
-	DTO_TEST_DB=sqlite uv run pytest -n 0 --no-cov benchmarks --benchmark-json=benchmark.json --benchmark-disable-gc -q
-	uv run python benchmarks/summary.py benchmark.json > benchmark.csv
+	DTO_TEST_DB=sqlite uv run pytest -n 0 --no-cov benchmarks -q --benchmark-disable-gc \
+		--benchmark-group-by=func,group,param:size --benchmark-columns=median,iqr,rounds,iterations
 
 .PHONY: clean
 clean: 

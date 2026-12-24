@@ -55,7 +55,6 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 /benchmark.json
-/benchmark.csv
 /.benchmarks/
 cover/
 

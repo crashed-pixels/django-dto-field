@@ -119,6 +119,7 @@ def test_full_clean(benchmark, case):
 
 @pytest.mark.parametrize("operation", ["serialize", "deserialize"])
 def test_conversion(benchmark, case, operation):
+    benchmark.group = operation
     _, value, field, raw = case
     if operation == "serialize":
         target, args = field.get_db_prep_save, (value, connection)
