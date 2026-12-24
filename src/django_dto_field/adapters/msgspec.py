@@ -26,10 +26,10 @@ def _mapping_path(path: str, key: object) -> str:
 
 def _child_path(path: str, segment: str) -> str:
     """Append a dataclass member name to the dotted path."""
-    return segment if not path else f"{path}.{segment}"
+    return f"{path}.{segment}" if path else segment
 
 
-def _check_kind_keys(mapping: dict[Any, Any], path: str) -> None:
+def _check_kind_keys(mapping: dict[Any, Any], path: str) -> None:  # noqa: WPS210
     """Reject mappings whose distinct keys share one string representation."""
     titles: dict[str, object] = {key: key for key in mapping if isinstance(key, str)}
     for key in mapping:
@@ -37,26 +37,35 @@ def _check_kind_keys(mapping: dict[Any, Any], path: str) -> None:
             continue
         text = _string_key(key)
         if text in titles:
-            raise SerializationError(
-                f"Key {key!r} in {path or 'the DTO'} collides with "
-                f"{titles[text]!r} after conversion to a string key.",
+            existing = titles[text]  # noqa: WPS529
+            location = path or "the DTO"
+            message = (
+                f"Key {key!r} in {location} collides with {existing!r} after "
+                "string conversion."
             )
+            raise SerializationError(message)
         titles[text] = key
 
 
-def _check_nested_keys(value: object, path: str) -> None:
-    """Walk dictionaries, sequences, and dataclasses looking for lost keys."""
-    if isinstance(value, dict):
-        _check_kind_keys(value, path)
-        for key, child in value.items():
-            _check_nested_keys(child, _mapping_path(path, key))
-    elif isinstance(value, (list, tuple)):
-        for index, child in enumerate(value):
+def _check_container(node: object, path: str) -> None:
+    """Walk a sequence or dataclass looking for lost keys."""
+    if isinstance(node, (list, tuple)):
+        for index, child in enumerate(node):
             _check_nested_keys(child, f"{path}[{index}]")
-    elif is_dataclass(value) and not isinstance(value, type):
-        for field in fields(value):
-            member = getattr(value, field.name)
+    elif is_dataclass(node) and not isinstance(node, type):
+        for field in fields(node):
+            member = getattr(node, field.name)
             _check_nested_keys(member, _child_path(path, field.name))
+
+
+def _check_nested_keys(node: object, path: str) -> None:
+    """Walk dictionaries, sequences, and dataclasses looking for lost keys."""
+    if isinstance(node, dict):
+        _check_kind_keys(node, path)
+        for key, child in node.items():
+            _check_nested_keys(child, _mapping_path(path, key))
+    else:
+        _check_container(node, path)
 
 
 class MsgspecAdapter(Generic[DTO]):
@@ -83,7 +92,7 @@ class MsgspecAdapter(Generic[DTO]):
 
     def to_data(self, instance: DTO) -> dict[str, Any]:
         """Convert dataclass members to JSON-compatible values."""
-        try:
+        try:  # noqa: WPS229
             _check_nested_keys(instance, "")
             return cast(dict[str, Any], msgspec.to_builtins(instance, str_keys=True))
         except (TypeError, ValueError, RecursionError) as error:

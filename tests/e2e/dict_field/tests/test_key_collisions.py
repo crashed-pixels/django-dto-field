@@ -1,9 +1,9 @@
 """Exercise mappings whose keys collide after string conversion."""
 
 import pytest
-from dict_field.models import DictModel
 from django.db import transaction
 
+from dict_field.models import DictModel
 from django_dto_field.exceptions.django import DTOFieldError
 
 pytestmark = [
