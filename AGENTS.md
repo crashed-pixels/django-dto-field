@@ -1,5 +1,9 @@
 # Repository guidance
 
+Keep shared agent instructions in this root `AGENTS.md`. Each developer manages their own skills locally. Do not commit `.agents/` or `skills-lock.json`.
+
+When skill examples conflict with this guide, follow the repository rules below. In particular, keep `__init__.py` files docstring-only, format with Ruff, and use reStructuredText docstrings.
+
 ## Commands and verification
 
 - Run commands from the repository root. `uv sync` installs the library and dev dependencies; CI tests Python 3.10–3.14.
