@@ -33,6 +33,14 @@ class DTODeferredAttribute(DeferredAttribute):
             field.to_python(value)
         instance.__dict__[field.attname] = value
 
+    # Django requires the descriptor deletion hook to restore deferred loading.
+    def __delete__(self, instance: models.Model) -> None:  # noqa: WPS603
+        """Discard a loaded value so Django reloads it on next access."""
+        try:
+            instance.__dict__.pop(self.field.attname)
+        except KeyError:
+            raise AttributeError(self.field.attname) from None
+
 
 class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
     """Core logic for handling DTOs in Django fields.
