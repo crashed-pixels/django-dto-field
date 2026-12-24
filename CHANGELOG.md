@@ -9,9 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `make benchmark` and SQLite reference measurements comparing native Django fields, DTO fields and `StrictMsgspecAdapter` across three payload sizes, #80
+
 - `DTOField` and `DTOBinaryField` now accept `adapter=StrictMsgspecAdapter` to reject unknown dataclass fields and report their paths during reads and writes. The default adapter still ignores unknown fields, #72
 
 ### Changed
+
+- Reduced repeated DTO conversions during writes and `full_clean()` for `DTOField` and `DTOBinaryField`. Nested validation now reuses dataclass metadata, skips unnecessary scalar checks and formats error paths only on failure. Each write still validates the current value, including changes made after assignment, #80
 
 - Updated the JSON null regression test to distinguish JSON `null` from SQL `NULL` and avoid the deprecated exact lookup on Django 6.1, #77
 

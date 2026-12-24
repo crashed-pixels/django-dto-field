@@ -62,6 +62,7 @@ We use a `Makefile` to standardize development workflows. Python tools run throu
 | Command | Description |
 | :--- | :--- |
 | `make test` | Run all unit and Django E2E tests with statement/branch coverage (alias for `make unit`). |
+| `make benchmark` | Compare DTO and native field performance on SQLite. Writes `benchmark.json` and `benchmark.csv`. |
 | `make e2e` | Run Django E2E tests on the selected database (SQLite by default), without parallel workers or the coverage gate. Uses already-installed dependencies. |
 | `make typing` | Run strict `mypy` type checks on the `src` directory. |
 | `make lint` | Run Ruff lint/format checks on source and tests, plus docstring-presence and WPS checks on source. |

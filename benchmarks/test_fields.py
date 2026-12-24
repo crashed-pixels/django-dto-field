@@ -8,6 +8,7 @@ import msgspec
 import pytest
 from django.db import connection, models
 
+from django_dto_field.adapters.strict import StrictMsgspecAdapter
 from django_dto_field.fields.binary import DTOBinaryField
 from django_dto_field.fields.json import DTOField
 
@@ -37,6 +38,7 @@ FIELDS = {
     "binary": models.BinaryField,
     "binary_dict": DTOBinaryField,
     "binary_dataclass": DTOBinaryField,
+    "json_strict_dataclass": DTOField,
 }
 ROWS = 1000
 
@@ -46,6 +48,8 @@ def make_model(kind, size):
     options = {}
     if kind.endswith("_dataclass"):
         options["schema"] = type(PAYLOADS[size])
+    if kind == "json_strict_dataclass":
+        options["adapter"] = StrictMsgspecAdapter
     return type(
         f"Benchmark_{kind}_{size}",
         (models.Model,),
