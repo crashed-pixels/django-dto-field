@@ -405,7 +405,9 @@ def test_delete_nullable_and_deferred_attributes(field_name, django_assert_num_q
     with django_assert_num_queries(1):
         assert getattr(nullable, field_name) is None
 
-    deferred = DictModel.objects.defer(field_name).get(pk=DictModel.objects.create(**{field_name: {"d": 1}}).pk)
+    deferred = DictModel.objects.defer(field_name).get(
+        pk=DictModel.objects.create(**{field_name: {"d": 1}}).pk
+    )
     with pytest.raises(AttributeError):
         delattr(deferred, field_name)
     assert getattr(deferred, field_name) == {"d": 1}
