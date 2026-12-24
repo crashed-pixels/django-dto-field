@@ -116,6 +116,18 @@ def test_binary_encoded_values_are_decoded(encoded):
     assert field.to_python(encoded) == User(1)
 
 
+def test_clean_preserves_custom_validation_hooks():
+    class CustomField(DTOField):
+        def validate(self, value, model_instance):
+            super().validate(value, model_instance)
+            value.identifier += 1
+
+    validated = []
+    field = CustomField(schema=User, validators=[validated.append])
+    assert field.clean(User(1), None) == User(2)
+    assert validated == [{"identifier": 2}]
+
+
 def test_binary_malformed_json_is_rejected():
     field = DTOBinaryField(schema=User)
     with pytest.raises(ValidationError):

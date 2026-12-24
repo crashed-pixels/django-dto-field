@@ -77,8 +77,8 @@ def test_custom_adapter_dump_is_validated_even_for_mutated_instances():
     assert isinstance(error.value.__cause__, ValueError)
 
 
-@pytest.mark.parametrize("field_class", [DTOBinaryField, DTOField])
-def test_save_dumps_once_and_revalidates_on_each_write(field_class):
+@pytest.fixture
+def counting_adapter():
     dumps = []
 
     class CountingAdapter(MessageAdapter):
@@ -86,7 +86,13 @@ def test_save_dumps_once_and_revalidates_on_each_write(field_class):
             dumps.append(instance.identifier)
             return super().to_data(instance)
 
-    field = field_class(schema=MessageSchema, adapter=CountingAdapter)
+    return CountingAdapter, dumps
+
+
+@pytest.mark.parametrize("field_class", [DTOBinaryField, DTOField])
+def test_save_dumps_once_and_revalidates_on_each_write(field_class, counting_adapter):
+    adapter, dumps = counting_adapter
+    field = field_class(schema=MessageSchema, adapter=adapter)
     message = Message(7)
     field.get_db_prep_save(message, connection)
     assert dumps == [7]
@@ -96,6 +102,31 @@ def test_save_dumps_once_and_revalidates_on_each_write(field_class):
         field.get_db_prep_save(message, connection)
     assert isinstance(error.value.__cause__, DTOValidationError)
     assert dumps == [7, -1]
+
+
+@pytest.mark.parametrize(
+    "field_class, expected",
+    [(DTOField, {"identifier": 7}), (DTOBinaryField, b'{"identifier":7}')],
+)
+@pytest.mark.parametrize("as_mapping", [False, True])
+def test_clean_shares_one_dump_with_validators(
+    field_class, expected, as_mapping, counting_adapter
+):
+    adapter, dumps = counting_adapter
+    validated = []
+    field = field_class(
+        schema=MessageSchema, adapter=adapter, validators=[validated.append]
+    )
+    message = Message(7)
+    cleaned = field.clean({"identifier": 7} if as_mapping else message, None)
+    assert cleaned == message
+    assert validated == [expected]
+    assert dumps == [7]
+
+    cleaned.identifier = -1
+    with pytest.raises(DTOFieldError):
+        field.clean(cleaned, None)
+    assert validated == [expected]
 
 
 def test_converter_checks_common_shape_and_instance_requirements():
