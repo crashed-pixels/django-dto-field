@@ -39,6 +39,7 @@ We require **100% statement and branch coverage** for all new and existing runti
 *   Use TDD: add a test describing the behavior, observe its failure, then implement and refactor with the tests passing.
 *   `make test` includes unit and Django E2E tests using in-memory SQLite by default, with settings and import paths configured in `pyproject.toml`.
 *   For a focused suite: `uv run pytest -n 0 --no-cov tests/unit/test_conversion.py`. The default pytest invocation uses parallel workers and enforces coverage over the entire library.
+*   Run `make benchmark` separately for [field timings and allocation peaks](benchmarks/README.md) on in-memory SQLite.
 
 ### 2. Strict Typing
 *   We use `mypy` in **strict mode** with `django-stubs` for static type checking of `src/`.

@@ -54,6 +54,9 @@ coverage.xml
 *.py,cover
 .hypothesis/
 .pytest_cache/
+/benchmark.json
+/benchmark.csv
+/.benchmarks/
 cover/
 
 # Translations

@@ -29,6 +29,11 @@ e2e:
 
 DTO_TEST_DB ?= sqlite
 
+.PHONY: benchmark
+benchmark:
+	DTO_TEST_DB=sqlite uv run pytest -n 0 --no-cov benchmarks --benchmark-json=benchmark.json --benchmark-disable-gc -q
+	uv run python benchmarks/summary.py benchmark.json > benchmark.csv
+
 .PHONY: clean
 clean: 
 	rm -fr .mypy_cache .ruff_cache .pytest_cache htmlcov .coverage
