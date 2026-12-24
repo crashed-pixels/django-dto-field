@@ -120,6 +120,22 @@ def test_nested_non_finite_float_after_scalar_items_is_rejected(number):
         DTOConverter(dict).from_data(payload)
 
 
+def test_nonfinite_float_subclasses_are_rejected():
+    class Price(float):
+        pass
+
+    with pytest.raises(DTOError, match="finite"):
+        DTOConverter(dict).from_data({"prices": [Price("nan")]})
+
+
+def test_scalar_subclasses_are_preserved_in_untyped_mappings():
+    class Label(str):
+        pass
+
+    payload = {"labels": [Label("Ada")]}
+    assert DTOConverter(dict).from_data(payload) == payload
+
+
 def test_recursive_mapping_raises_library_error_during_float_validation():
     payload = {}
     payload["nested"] = payload

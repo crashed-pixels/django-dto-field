@@ -10,20 +10,29 @@ from django_dto_field.adapters.msgspec import MsgspecAdapter
 from django_dto_field.exceptions.base import DTOValidationError
 
 
-def _members(container: Iterable[object]) -> Iterable[object]:
-    """Iterate over values, excluding mapping keys."""
-    return container.values() if isinstance(container, dict) else container
+def _validate_container(child: object) -> None:
+    """Descend into values of mappings and sequences."""
+    if isinstance(child, dict):
+        _validate_floats(child.values())
+    elif isinstance(child, (list, tuple)):
+        _validate_floats(child)
+
+
+def _require_finite(number: float) -> None:
+    if not isfinite(number):
+        raise DTOValidationError("Float values must be finite (no NaN or infinity).")
 
 
 def _validate_floats(members: Iterable[object]) -> None:
     """Reject floats that JSON encoders may silently replace with ``null``."""
     for child in members:
-        if isinstance(child, float) and not isfinite(child):
-            raise DTOValidationError(
-                "Float values must be finite (no NaN or infinity)."
-            )
-        if isinstance(child, (dict, list, tuple)):
-            _validate_floats(_members(child))
+        kind = type(child)
+        if kind is int or kind is str or kind is bool or child is None:
+            continue
+        if isinstance(child, float):
+            _require_finite(child)
+        else:
+            _validate_container(child)
 
 
 class DTOConverter(Generic[DTO]):

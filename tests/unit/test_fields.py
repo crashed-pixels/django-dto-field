@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection, models
 
 from django_dto_field.exceptions.base import DTOError
-from django_dto_field.exceptions.django import DTOFieldError
+from django_dto_field.exceptions.django import DTOFieldError, field_errors
 from django_dto_field.fields.binary import DTOBinaryField
 from django_dto_field.fields.json import DTOField
 
@@ -17,6 +17,14 @@ class User:
 
 
 FIELDS = [DTOBinaryField, DTOField]
+
+
+def test_reusable_error_boundary_preserves_unrelated_exceptions():
+    boundary = field_errors()
+    with boundary:
+        pass
+    with pytest.raises(ValueError, match="other"), boundary:
+        raise ValueError("other")
 
 
 def test_json_field_uses_new_public_name_in_migrations():

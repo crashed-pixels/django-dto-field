@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import Annotated
+from unittest.mock import patch
 
 import msgspec
 import pytest
@@ -42,6 +43,19 @@ def test_strict_adapter_checks_dataclasses_inside_containers():
     assert "entries['home'][0][1].zip" in str(error.value)
     assert StrictMsgspecAdapter(dict).from_data(payload) == payload
     assert StrictMsgspecAdapter(dict).from_data({"tags": []}) == {"tags": []}
+
+
+def test_strict_adapter_rechecks_mutated_members_after_schema_reuse():
+    adapter = StrictMsgspecAdapter(Directory)
+    address = {"city": "Paris"}
+    payload = {"entries": {"office": [[1, address], [2, address]]}}
+    adapter.from_data(payload)
+    address["extra"] = None
+    with pytest.raises(DTOValidationError) as error:
+        adapter.from_data(payload)
+    assert (
+        str(error.value) == "Unknown dataclass field: $.entries['office'][0][1].extra"
+    )
 
 
 def test_explicit_adapter_decouples_schema_from_dto_type():
@@ -189,6 +203,26 @@ class KeyBag:
     payload: dict
 
 
+def test_repeated_dataclasses_share_field_inspection_within_one_dump():
+    from dataclasses import fields
+
+    rows = [KeyBag({"name": "Ada"}), KeyBag({"name": "Max"})]
+    with patch("django_dto_field.adapters.msgspec.fields", wraps=fields) as inspect:
+        data = DTOConverter(dict).to_data({"rows": rows})
+    assert data["rows"][1] == {"payload": {"name": "Max"}}
+    assert inspect.call_count == 1
+    rows[1].payload = {1: True, "1": False}
+    with pytest.raises(SerializationError) as error:
+        DTOConverter(dict).to_data({"rows": rows})
+    assert "['rows'][1].payload" in str(error.value)
+
+
+def test_parent_collision_precedes_nested_collision():
+    payload = {"nested": {2: "a", "2": "b"}, 1: True, "1": False}
+    with pytest.raises(SerializationError, match="in the DTO collides"):
+        DTOConverter(dict).to_data(payload)
+
+
 @pytest.mark.parametrize(
     ("payload",),
     [({1: "first", "1": "second"},), ({"1": "second", 1: "first"},)],
@@ -207,13 +241,16 @@ def test_nested_key_collision_names_the_affected_mapping():
     assert "['rows'][0]" in str(error.value)
 
 
-def test_scalar_values_do_not_require_formatting_key_paths():
+def test_valid_values_do_not_require_formatting_key_paths():
     class Label(str):
         def __repr__(self):
-            raise AssertionError("Unexpected path formatting for a scalar")
+            raise AssertionError("Unexpected path formatting for a valid value")
 
-    payload = {Label("name"): "Ada", Label("count"): 1}
-    assert DTOConverter(dict).to_data(payload) == {"name": "Ada", "count": 1}
+    payload = {Label("name"): "Ada", Label("rows"): [{"count": 1}]}
+    assert DTOConverter(dict).to_data(payload) == {
+        "name": "Ada",
+        "rows": [{"count": 1}],
+    }
 
 
 def test_collision_after_scalar_items_keeps_the_full_path():
