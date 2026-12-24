@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `DTOField` and `DTOBinaryField` now accept `adapter=StrictMsgspecAdapter` to reject unknown dataclass fields and report their paths during reads and writes. The default adapter still ignores unknown fields, #72
+
 ### Changed
 
 - Updated the JSON null regression test to distinguish JSON `null` from SQL `NULL` and avoid the deprecated exact lookup on Django 6.1, #77
