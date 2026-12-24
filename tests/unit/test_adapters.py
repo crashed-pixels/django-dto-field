@@ -207,6 +207,23 @@ def test_nested_key_collision_names_the_affected_mapping():
     assert "['rows'][0]" in str(error.value)
 
 
+def test_scalar_values_do_not_require_formatting_key_paths():
+    class Label(str):
+        def __repr__(self):
+            raise AssertionError("Unexpected path formatting for a scalar")
+
+    payload = {Label("name"): "Ada", Label("count"): 1}
+    assert DTOConverter(dict).to_data(payload) == {"name": "Ada", "count": 1}
+
+
+def test_collision_after_scalar_items_keeps_the_full_path():
+    converter = DTOConverter(dict)
+    payload = {"rows": [None, True, 1.5, {"nested": {1: "a", "1": "b"}}]}
+    with pytest.raises(SerializationError) as error:
+        converter.to_data(payload)
+    assert "['rows'][3]['nested']" in str(error.value)
+
+
 def test_dataclass_key_collision_names_the_member():
     converter = DTOConverter(KeyBag)
     with pytest.raises(SerializationError) as error:

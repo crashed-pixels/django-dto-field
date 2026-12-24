@@ -113,6 +113,13 @@ def test_storage_encoding_errors_are_library_exceptions():
     assert isinstance(error.value.__cause__, TypeError)
 
 
+@pytest.mark.parametrize("number", [float("nan"), float("inf"), -float("inf")])
+def test_nested_non_finite_float_after_scalar_items_is_rejected(number):
+    payload = {"rows": [None, True, "ok", 42, (1.5, {"price": number})]}
+    with pytest.raises(DTOError, match="finite"):
+        DTOConverter(dict).from_data(payload)
+
+
 def test_recursive_mapping_raises_library_error_during_float_validation():
     payload = {}
     payload["nested"] = payload

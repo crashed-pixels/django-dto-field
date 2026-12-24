@@ -12,21 +12,13 @@ from django_dto_field.exceptions.base import (
     SerializationError,
 )
 
+_SCALAR_TYPES = (str, int, bool, float, type(None))
+
 
 def _string_key(key: object) -> str:
     """Return the text that :func:`msgspec.to_builtins` gives to a mapping key."""
     converted = msgspec.to_builtins({key: None}, str_keys=True)
     return cast(str, next(iter(converted)))
-
-
-def _mapping_path(path: str, key: object) -> str:
-    """Append a mapping key to the dotted path used in collision messages."""
-    return f"{path}[{key!r}]"
-
-
-def _child_path(path: str, segment: str) -> str:
-    """Append a dataclass member name to the dotted path."""
-    return f"{path}.{segment}" if path else segment
 
 
 def _check_kind_keys(mapping: dict[Any, Any], path: str) -> None:  # noqa: WPS210
@@ -47,25 +39,43 @@ def _check_kind_keys(mapping: dict[Any, Any], path: str) -> None:  # noqa: WPS21
         titles[text] = key
 
 
-def _check_container(node: object, path: str) -> None:
-    """Walk a sequence or dataclass looking for lost keys."""
-    if isinstance(node, (list, tuple)):
-        for index, child in enumerate(node):
-            _check_nested_keys(child, f"{path}[{index}]")
-    elif is_dataclass(node) and not isinstance(node, type):
-        for field in fields(node):
-            member = getattr(node, field.name)
-            _check_nested_keys(member, _child_path(path, field.name))
+def _is_scalar(node: object) -> bool:
+    """Skip only built-in leaves; subclasses can carry dataclass fields."""
+    return type(node) in _SCALAR_TYPES  # noqa: WPS516
+
+
+def _check_mapping(node: dict[Any, Any], path: str) -> None:
+    """Only non-string keys can introduce collisions during conversion."""
+    for key in node:
+        if not isinstance(key, str):
+            _check_kind_keys(node, path)
+            break
+    for key, child in node.items():
+        if not _is_scalar(child):
+            _check_nested_keys(child, f"{path}[{key!r}]")
 
 
 def _check_nested_keys(node: object, path: str) -> None:
     """Walk dictionaries, sequences, and dataclasses looking for lost keys."""
     if isinstance(node, dict):
-        _check_kind_keys(node, path)
-        for key, child in node.items():
-            _check_nested_keys(child, _mapping_path(path, key))
-    else:
-        _check_container(node, path)
+        _check_mapping(node, path)
+        return
+    if isinstance(node, (list, tuple)):
+        for index, child in enumerate(node):
+            if not _is_scalar(child):
+                _check_nested_keys(child, f"{path}[{index}]")
+        return
+    if is_dataclass(node) and not isinstance(node, type):
+        _check_dataclass(node, path)
+
+
+def _check_dataclass(node: Any, path: str) -> None:
+    """Check nested keys in dataclass members."""
+    for field in fields(node):
+        member = getattr(node, field.name)
+        if not _is_scalar(member):
+            segment = f"{path}.{field.name}" if path else field.name
+            _check_nested_keys(member, segment)
 
 
 class MsgspecAdapter(Generic[DTO]):
