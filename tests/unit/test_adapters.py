@@ -6,6 +6,7 @@ import pytest
 from dict_field.adapters import MappingAdapter, Message, MessageAdapter, MessageSchema
 from dict_field.models import Address
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.db.migrations.writer import MigrationWriter
 
 from django_dto_field.adapters.msgspec import MsgspecAdapter
@@ -74,6 +75,27 @@ def test_custom_adapter_dump_is_validated_even_for_mutated_instances():
     with pytest.raises(DTOValidationError) as error:
         converter.to_data(message)
     assert isinstance(error.value.__cause__, ValueError)
+
+
+@pytest.mark.parametrize("field_class", [DTOBinaryField, DTOField])
+def test_save_dumps_once_and_revalidates_on_each_write(field_class):
+    dumps = []
+
+    class CountingAdapter(MessageAdapter):
+        def to_data(self, instance):
+            dumps.append(instance.identifier)
+            return super().to_data(instance)
+
+    field = field_class(schema=MessageSchema, adapter=CountingAdapter)
+    message = Message(7)
+    field.get_db_prep_save(message, connection)
+    assert dumps == [7]
+
+    message.identifier = -1
+    with pytest.raises(DTOFieldError) as error:
+        field.get_db_prep_save(message, connection)
+    assert isinstance(error.value.__cause__, DTOValidationError)
+    assert dumps == [7, -1]
 
 
 def test_converter_checks_common_shape_and_instance_requirements():

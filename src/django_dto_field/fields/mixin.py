@@ -167,8 +167,7 @@ class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
             if self.converter.is_instance(value):
                 self.converter.to_data(value)
                 return value
-            payload = value if isinstance(value, dict) else self.storage.decode(value)
-            return self.converter.from_data(payload)
+            return self._decode(value)
 
     def from_db_value(
         self,
@@ -210,9 +209,15 @@ class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
             **{"form_class": DTOFormField, "converter": self.converter, **kwargs}
         )
 
+    def _decode(self, raw: object) -> DTO:
+        payload = raw if isinstance(raw, dict) else self.storage.decode(raw)
+        return self.converter.from_data(payload)
+
     def _prepare(self, instance: Any) -> object:
-        converted = self.to_python(instance)
-        if converted is None:
+        if instance is None:
             return None
         with field_errors():
-            return self.storage.encode(self.converter.to_data(converted))
+            if not self.converter.is_instance(instance):
+                instance = self._decode(instance)
+            # to_data validates the dump, including changes since assignment.
+            return self.storage.encode(self.converter.to_data(instance))
