@@ -192,3 +192,96 @@ def test_mismatched_dataclass_raises_descriptive_error():
     with pytest.raises(DTOFieldError) as exc_info:
         field.to_python(OtherUser(identifier=1))
     assert exc_info.value.messages == ["Expected User DTO, but OtherUser is given."]
+
+
+@pytest.mark.parametrize("field_class", FIELDS)
+@pytest.mark.parametrize("operation", ["clean", "write"])
+def test_instance_to_python_override(field_class, operation, monkeypatch):
+    field = field_class(schema=User)
+    original = field.to_python
+
+    def to_python(value):
+        if value == User(-1):
+            raise ValidationError("Negative identifier")
+        return original(value)
+
+    monkeypatch.setattr(field, "to_python", to_python)
+    with pytest.raises(ValidationError, match="Negative identifier"):
+        if operation == "clean":
+            field.clean(User(-1), None)
+        else:
+            field.get_db_prep_save(User(-1), connection)
+
+
+@pytest.mark.parametrize("field_class", FIELDS)
+@pytest.mark.parametrize("hook", ["validate", "run_validators"])
+def test_instance_clean_validation_override(field_class, hook, monkeypatch):
+    field = field_class(schema=User)
+
+    def reject(*args):
+        raise ValidationError("Custom validation")
+
+    monkeypatch.setattr(field, hook, reject)
+    with pytest.raises(ValidationError, match="Custom validation"):
+        field.clean(User(1), None)
+
+
+@pytest.mark.parametrize("field_class", FIELDS)
+def test_instance_validation_mutation_is_seen_by_validators(field_class, monkeypatch):
+    validated = []
+    field = field_class(schema=User, validators=[validated.append])
+    original = field.validate
+
+    def validate(value, model_instance):
+        original(value, model_instance)
+        value.identifier += 1
+
+    monkeypatch.setattr(field, "validate", validate)
+    assert field.clean(User(1), None) == User(2)
+    assert validated == [field.storage.encode({"identifier": 2})]
+
+
+@pytest.mark.parametrize("field_class", FIELDS)
+def test_clean_respects_subclass_run_validators(field_class):
+    class CustomField(field_class):
+        def run_validators(self, value):
+            raise ValidationError("Custom validation")
+
+    with pytest.raises(ValidationError, match="Custom validation"):
+        CustomField(schema=User).clean(User(1), None)
+
+
+@pytest.mark.parametrize("field_class", FIELDS)
+@pytest.mark.parametrize("operation", ["clean", "write"])
+def test_hook_bound_to_another_instance_is_not_standard(
+    field_class, operation, monkeypatch
+):
+    field = field_class(schema=User)
+    other = field_class(schema=OtherUser)
+    monkeypatch.setattr(field, "to_python", other.to_python)
+
+    with pytest.raises(ValidationError):
+        if operation == "clean":
+            field.clean(User(1), None)
+        else:
+            field.get_db_prep_save(User(1), connection)
+
+
+@pytest.mark.parametrize("field_class", FIELDS)
+@pytest.mark.parametrize("operation", ["clean", "write"])
+def test_default_hooks_share_one_dump(field_class, operation, monkeypatch):
+    field = field_class(schema=User)
+    dumps = []
+    original = field.converter.to_data
+
+    def to_data(value):
+        dumps.append(value)
+        return original(value)
+
+    monkeypatch.setattr(field.converter, "to_data", to_data)
+    user = User(1)
+    if operation == "clean":
+        assert field.clean(user, None) is user
+    else:
+        assert field.get_db_prep_save(user, connection) is not None
+    assert dumps == [user]
