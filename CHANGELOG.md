@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `DTOField` and `DTOBinaryField` now reject `NaN`, `Infinity`, and `-Infinity` with `DTOFieldError` before saving, including in nested DTOs. This prevents silent conversion to `null` in binary storage and database errors in JSON storage, #71
 
+- Preserve instance-level Django field hooks during optimized validation and write preparation for both DTO fields, #106
+
 ## [1.1.0] 2026-10-17
 
 ### Added

@@ -1,6 +1,7 @@
 """Integrate DTO conversion with Django field lifecycle hooks."""
 
 from collections.abc import Sequence
+from types import MethodType
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, cast
 
 from django import forms
@@ -18,6 +19,15 @@ if TYPE_CHECKING:
     Field = models.Field[Any, Any]
 else:
     Field = models.Field
+
+
+def _is_standard_hook(hook: object, implementation: object, field: Field) -> bool:
+    """Check the actual bound hook, including its owning field instance."""
+    return (
+        isinstance(hook, MethodType)
+        and hook.__self__ is field
+        and hook.__func__ is implementation
+    )
 
 
 class DTODeferredAttribute(DeferredAttribute):
@@ -184,12 +194,13 @@ class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
 
     def clean(self, value: Any, model_instance: models.Model | None) -> DTO | None:  # noqa: WPS110
         """Share one validated dump across the standard field validation steps."""
-        field_class = type(self)
         if (
             value is None
-            or field_class.to_python is not DTOFieldMixin.to_python
-            or field_class.validate is not DTOFieldMixin.validate
-            or field_class.run_validators is not DTOFieldMixin.run_validators
+            or not _is_standard_hook(self.to_python, DTOFieldMixin.to_python, self)
+            or not _is_standard_hook(self.validate, DTOFieldMixin.validate, self)
+            or not _is_standard_hook(
+                self.run_validators, DTOFieldMixin.run_validators, self
+            )
         ):
             # Custom hooks can change the value between validation steps.
             return cast("DTO | None", super().clean(value, model_instance))
@@ -248,7 +259,7 @@ class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
         return converted, self.converter.to_data(converted)
 
     def _prepare(self, instance: Any) -> object:
-        if type(self).to_python is not DTOFieldMixin.to_python:
+        if not _is_standard_hook(self.to_python, DTOFieldMixin.to_python, self):
             converted = self.to_python(instance)
             if converted is None:
                 return None
