@@ -24,6 +24,7 @@ from dict_field.models import (
     UserDTO,
 )
 from dict_field.schemas import NumericPreferences, Preferences, RequiredPreferences
+from django_dto_field.exceptions.django import DTOFieldError
 
 pytestmark = pytest.mark.django_db
 
@@ -96,6 +97,55 @@ def test_json_fixture_serializes_mapping_without_reload(
     instance.refresh_from_db()
     _, after_reload = serialize_fields()
     assert after_reload == before_save
+
+
+@pytest.mark.parametrize("representation", (str, bytes, bytearray, memoryview))
+@pytest.mark.parametrize(
+    ("model", "payload", "dto"),
+    (
+        (DictModel, {"tags": ["Привет", None]}, {"tags": ["Привет", None]}),
+        (
+            DataclassModel,
+            {"identifier": 1, "address": {"city": "London"}},
+            UserDTO(1, Address("London")),
+        ),
+        (CustomModel, {"identifier": 7}, Message(7)),
+    ),
+)
+def test_encoded_binary_fixture(
+    model, payload, dto, representation, django_assert_num_queries
+):
+    text = json.dumps(payload, ensure_ascii=False)
+    encoded = text if representation is str else representation(text.encode())
+    instance = model(binary=encoded, json=payload)
+
+    def check_fixture():
+        original = instance.binary
+        with django_assert_num_queries(0):
+            fixture = serializers.serialize("json", [instance])
+        assert instance.binary is original
+        assert json.loads(fixture)[0]["fields"]["binary"] == payload
+        return fixture
+
+    check_fixture()
+    instance.save()
+    assert instance.binary is encoded
+    fixture = check_fixture()
+    restored = next(serializers.deserialize("json", fixture)).object
+    assert restored.binary == dto
+    instance.full_clean()
+    check_fixture()
+    instance.refresh_from_db()
+    check_fixture()
+
+
+@pytest.mark.parametrize("encoded", (b"invalid", b'{"identifier":"bad"}'))
+def test_invalid_encoded_binary_fixture(encoded):
+    instance = OptOutModel(binary=encoded)
+    with pytest.raises(DTOFieldError) as error:
+        serializers.serialize("json", [instance])
+    assert error.value.code == "invalid_dto"
+    assert instance.binary is encoded
 
 
 def test_invalid_fixture_rolls_back_preceding_valid_record(tmp_path):
