@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Django fixtures now serialize JSON text and binary buffers assigned to `DTOBinaryField` without reloading the model from the database, #88
+
 - DTO fields now reject a mapping whose distinct keys would share one string form, such as `1` and `"1"`, with `DTOFieldError` naming the affected mapping instead of silently dropping a value during conversion, #73
 
 - Django JSON fixtures now serialize mappings assigned to DTO fields before a database reload, #74
