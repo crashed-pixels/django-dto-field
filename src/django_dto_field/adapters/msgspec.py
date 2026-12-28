@@ -23,42 +23,49 @@ def _string_key(key: object) -> str:
     return cast(str, next(iter(converted)))
 
 
-def _check_kind_keys(mapping: dict[Any, Any], path: Path) -> None:  # noqa: WPS210
+# Keep the original key, normalized key, and location explicit for diagnostics.
+def _reject_normalized_key_collisions(  # noqa: WPS210
+    mapping: dict[Any, Any], path: Path
+) -> None:
     """Reject mappings whose distinct keys share one string representation."""
-    titles: dict[str, object] = {key: key for key in mapping if isinstance(key, str)}
+    original_keys: dict[str, object] = {
+        key: key for key in mapping if isinstance(key, str)
+    }
     for key in mapping:
         if isinstance(key, str):
             continue
-        text = _string_key(key)
-        if text in titles:
-            existing = titles[text]  # noqa: WPS529
+        normalized_key = _string_key(key)
+        if normalized_key in original_keys:
+            # The original key is needed for the error, including its type.
+            original_key = original_keys[normalized_key]  # noqa: WPS529
             location = format_path(path) or "the DTO"
             message = (
-                f"Key {key!r} in {location} collides with {existing!r} after "
+                f"Key {key!r} in {location} collides with {original_key!r} after "
                 "string conversion."
             )
             raise SerializationError(message)
-        titles[text] = key
+        original_keys[normalized_key] = key
 
 
 def _is_scalar(node: object) -> bool:
-    """Skip only built-in leaves; subclasses can carry dataclass fields."""
+    """Recognize built-in scalar leaves."""
+    # Exact types preserve traversal for subclasses that can be dataclasses.
     return type(node) in _SCALAR_TYPES  # noqa: WPS516
 
 
-def _check_mapping(node: dict[Any, Any], path: Path) -> bool:
+def _mapping_needs_nested_checks(node: dict[Any, Any], path: Path) -> bool:
     """Check parent keys first and skip a second pass over flat JSON objects."""
     nested = False
     for key, child in node.items():
         if not isinstance(key, str):
-            _check_kind_keys(node, path)
+            _reject_normalized_key_collisions(node, path)
             return True
         if not _is_scalar(child):
             nested = True
     return nested
 
 
-class _KeyCheck:
+class _KeyCollisionCheck:
     """Reuse field names only for the duration of one DTO dump."""
 
     def __init__(self) -> None:
@@ -66,7 +73,7 @@ class _KeyCheck:
 
     def check(self, node: object, path: Path = ()) -> None:
         if isinstance(node, dict):
-            if _check_mapping(node, path):
+            if _mapping_needs_nested_checks(node, path):
                 self._children(node.items(), path)
         elif isinstance(node, (list, tuple)):
             self._children(enumerate(node), path)
@@ -114,8 +121,9 @@ class MsgspecAdapter(Generic[DTO]):
 
     def to_data(self, instance: DTO) -> dict[str, Any]:
         """Convert dataclass members to JSON-compatible values."""
+        # Both traversal and serialization can fail on unsupported input.
         try:  # noqa: WPS229
-            _KeyCheck().check(instance)
+            _KeyCollisionCheck().check(instance)
             return cast(dict[str, Any], msgspec.to_builtins(instance, str_keys=True))
         except (TypeError, ValueError, RecursionError) as error:
             raise SerializationError(str(error)) from error

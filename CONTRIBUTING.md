@@ -48,9 +48,9 @@ We require **100% statement and branch coverage** for all new and existing runti
 ### 3. Linting and Formatting
 We use a hybrid approach for linting to ensure both modern formatting and strict architectural rules:
 *   **Ruff:** Checks Python errors and import ordering, verifies docstring presence in `src/`, and formats both `src/` and `tests/`.
-*   **Flake8 + Wemake Python Styleguide (WPS):** Checks `src/` with WPS rules. Django override parameter names are retained for keyword compatibility, with narrow inline suppressions where necessary.
+*   **Flake8 + Wemake Python Styleguide (WPS):** Checks `src/` with WPS rules. Django override parameter names are retained for keyword compatibility, with narrow inline suppressions where necessary. Give private helpers descriptive names and explain any remaining suppression next to the code when its purpose is not clear.
 *   Package `__init__.py` files contain only docstrings, with no executable code or re-exports. Import classes from concrete modules.
-*   Document source modules and classes in reStructuredText for Sphinx. Use literal double backticks, qualified `:class:` references, and `:param:` / `:raises:` fields where useful. `make lint` checks that module, package, and public-class docstrings exist.
+*   Document source modules and classes in reStructuredText for Sphinx. Use literal double backticks, qualified `:class:` references, and `:param:` / `:raises:` fields where useful. `make lint` checks that module, package, and public-class docstrings exist. Keep lifecycle guarantees and errors in the API docstrings, with worked examples in the README.
 
 Run `make format` to apply Ruff's available automatic fixes and format the code. Run `make lint` to check all linting rules.
 
