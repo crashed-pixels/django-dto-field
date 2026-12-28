@@ -268,6 +268,25 @@ def test_dataclass_key_collision_names_the_member():
     assert "payload" in str(error.value)
 
 
+@pytest.mark.parametrize("field_class", [DTOBinaryField, DTOField])
+def test_non_finite_key_names_the_dataclass_member(field_class):
+    field = field_class(schema=KeyBag)
+    with pytest.raises(DTOFieldError, match="finite") as error:
+        field.to_python(KeyBag({"rows": [{float("nan"): 1}]}))
+    assert "payload['rows'][0]" in error.value.message
+    assert isinstance(error.value.__cause__, SerializationError)
+
+
+def test_finite_float_keys_and_literal_strings_remain_valid():
+    payload = {1.25: 1, "inf": 2, "-inf": 3, "nan": 4}
+    assert DTOConverter(dict).to_data(payload) == {
+        "1.25": 1,
+        "inf": 2,
+        "-inf": 3,
+        "nan": 4,
+    }
+
+
 def test_unambiguous_keys_keep_their_converted_values():
     converter = DTOConverter(dict)
     assert converter.to_data({1: "first", 2: "second"}) == {"1": "first", "2": "second"}

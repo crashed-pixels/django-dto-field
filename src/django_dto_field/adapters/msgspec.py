@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import fields, is_dataclass
+from math import isfinite
 from typing import Any, Generic, TypeGuard, cast
 
 import msgspec
@@ -17,8 +18,11 @@ from django_dto_field.exceptions.base import (
 _SCALAR_TYPES = (str, int, bool, float, type(None))
 
 
-def _string_key(key: object) -> str:
-    """Return the text that :func:`msgspec.to_builtins` gives to a mapping key."""
+def _string_key(key: object, path: Path) -> str:
+    """Reject non-finite floats before msgspec turns a mapping key into text."""
+    if isinstance(key, float) and not isfinite(key):
+        location = format_path(path) or "the DTO"
+        raise SerializationError(f"Float keys in {location} must be finite.")
     converted = msgspec.to_builtins({key: None}, str_keys=True)
     return cast(str, next(iter(converted)))
 
@@ -34,7 +38,7 @@ def _reject_normalized_key_collisions(  # noqa: WPS210
     for key in mapping:
         if isinstance(key, str):
             continue
-        normalized_key = _string_key(key)
+        normalized_key = _string_key(key, path)
         if normalized_key in original_keys:
             # The original key is needed for the error, including its type.
             original_key = original_keys[normalized_key]  # noqa: WPS529
