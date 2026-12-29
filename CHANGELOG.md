@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Restore canonical integer keys for annotated dataclass mappings in both storage formats. Reject ambiguous keys on load and report unsupported key annotations, #89
+
 - Reject non-finite float keys before converting mapping keys to strings, #90
 
 - Django fixtures now serialize JSON text and binary buffers assigned to `DTOBinaryField` without reloading the model from the database, #88

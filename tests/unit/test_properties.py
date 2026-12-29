@@ -42,6 +42,19 @@ class Event:
     tags: list[str]
 
 
+@dataclass
+class Indexed:
+    labels: dict[int, str]
+
+
+@given(st.dictionaries(st.integers(), TEXT, max_size=8))
+def test_integer_keys_round_trip_without_changing_string_values(labels):
+    converter = DTOConverter(Indexed)
+    payload = converter.to_data(Indexed(labels))
+    assert payload == {"labels": {str(key): text for key, text in labels.items()}}
+    assert converter.from_data(payload) == Indexed(labels)
+
+
 @given(JSON_OBJECTS)
 def test_recursive_json_round_trip_across_every_storage(payload):
     converter = DTOConverter(dict)

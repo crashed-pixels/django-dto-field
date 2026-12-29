@@ -31,6 +31,78 @@ class Directory:
     )
 
 
+@dataclass
+class Counters:
+    by_name: dict[str, list[tuple[int, dict[int, str]]]] | None
+
+
+@dataclass
+class Tree:
+    children: list["Tree"]
+
+
+def test_recursive_types_without_mappings():
+    adapter = MsgspecAdapter(Tree)
+    assert adapter.from_data({"children": [{"children": []}]}) == Tree([Tree([])])
+
+
+def test_annotated_integer_mapping_inside_tuple():
+    @dataclass
+    class Table:
+        rows: tuple[Annotated[dict[int, str], msgspec.Meta(title="Row")]]
+
+    adapter = MsgspecAdapter(Table)
+    assert adapter.from_data({"rows": [{"1": "x"}]}) == Table(({1: "x"},))
+
+
+@pytest.mark.parametrize("adapter_class", [MsgspecAdapter, StrictMsgspecAdapter])
+def test_integer_key_conversion_is_local_and_does_not_mutate_input(adapter_class):
+    adapter = adapter_class(Counters)
+    payload = {"by_name": {"01": [[1, {"-2": "cold"}]]}}
+    expected = Counters({"01": [(1, {-2: "cold"})]})
+    assert adapter.from_data(payload) == expected
+    assert adapter.from_data(adapter.to_data(expected)) == expected
+    assert payload == {"by_name": {"01": [[1, {"-2": "cold"}]]}}
+    assert adapter.from_data({"by_name": None}) == Counters(None)
+    with pytest.raises(DTOValidationError, match="Expected .*int"):
+        adapter.from_data({"by_name": {"01": [["1", {"2": "warm"}]]}})
+    with pytest.raises(DTOValidationError, match="Expected .*str"):
+        adapter.from_data({"by_name": {"01": [[1, {"2": []}]]}})
+
+
+@pytest.mark.parametrize("key", ["01", "-0", " 1", "+2", "bad", True, 1.0])
+def test_integer_keys_require_canonical_decimal_spelling(key):
+    with pytest.raises(DTOValidationError) as error:
+        MsgspecAdapter(Counters).from_data({"by_name": {"a": [[0, {key: "x"}]]}})
+    assert "by_name['a'][0][1]" in str(error.value)
+
+
+def test_integer_key_collisions_are_checked_before_loading_values():
+    payload = {"by_name": {"a": [[0, {"1": False, 1: "x"}]]}}
+    with pytest.raises(DTOValidationError, match="collides"):
+        MsgspecAdapter(Counters).from_data(payload)
+
+
+def test_mapping_key_annotations_keep_msgspec_constraints():
+    @dataclass
+    class Nonnegative:
+        counters: dict[Annotated[int, msgspec.Meta(title="Index", ge=0)], str]
+
+    adapter = MsgspecAdapter(Nonnegative)
+    assert adapter.from_data({"counters": {"0": "v"}}) == Nonnegative({0: "v"})
+    with pytest.raises(DTOValidationError):
+        adapter.from_data({"counters": {"-1": "v"}})
+
+
+def test_ambiguous_key_annotation_has_an_actionable_error():
+    @dataclass
+    class Mixed:
+        counters: dict[str | int, str]
+
+    with pytest.raises(SchemaError, match="counters.*str or int"):
+        MsgspecAdapter(Mixed).from_data({"counters": {}})
+
+
 def test_strict_adapter_checks_dataclasses_inside_containers():
     adapter = StrictMsgspecAdapter(Directory)
     address = {"city": "London"}
