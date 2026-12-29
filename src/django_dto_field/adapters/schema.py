@@ -1,23 +1,29 @@
 """Prepare annotated mappings without coercing ordinary DTO values."""
 
 import re
-from collections.abc import Iterable, Sequence
-from typing import Any
+from collections.abc import Iterable, Iterator, Sequence
+from itertools import repeat
+from typing import Any, NamedTuple
 
 from msgspec import inspect
 
 from django_dto_field.adapters.paths import Path, format_path
-from django_dto_field.exceptions.base import DTOValidationError, SchemaError
+from django_dto_field.exceptions.base import DTOValidationError
 
 _INTEGER = re.compile(r"0|-?[1-9][0-9]*")
+
+
+def _unwrap(schema: inspect.Type) -> inspect.Type:
+    """Expose the underlying type while leaving validation to msgspec."""
+    return schema.type if isinstance(schema, inspect.Metadata) else schema
 
 
 def _children(schema: inspect.Type) -> Iterable[inspect.Type]:
     """Follow the same container types as payload preparation."""
     if isinstance(schema, inspect.DataclassType):
         yield from (field.type for field in schema.fields)
-    if isinstance(schema, inspect.Metadata):
-        yield schema.type
+    if isinstance(schema, inspect.DictType):
+        yield schema.value_type
     if isinstance(schema, inspect.UnionType):
         yield from schema.types
     if isinstance(schema, inspect.CollectionType):
@@ -26,13 +32,15 @@ def _children(schema: inspect.Type) -> Iterable[inspect.Type]:
         yield from schema.item_types
 
 
-def _has_mappings(schema: inspect.Type) -> bool:
-    """Skip payload traversal for ordinary dataclasses, including recursive ones."""
+def _has_integer_keys(schema: inspect.Type) -> bool:
+    """Check the schema graph once, including recursive dataclasses."""
     pending = [schema]
     visited: set[int] = set()
     while pending:
-        current = pending.pop()
-        if isinstance(current, inspect.DictType):
+        current = _unwrap(pending.pop())
+        if isinstance(current, inspect.DictType) and isinstance(
+            _unwrap(current.key_type), inspect.IntType
+        ):
             return True
         if id(current) not in visited:
             visited.add(id(current))
@@ -64,19 +72,29 @@ def _integer_keys(payload: dict[Any, Any], path: Path) -> dict[int, Any]:
     return restored
 
 
-def _mapping_keys(
-    payload: dict[Any, Any], annotation: inspect.Type, path: Path
-) -> dict[Any, Any]:
-    """Resolve key annotations before allowing conversion of mapping values."""
-    if isinstance(annotation, inspect.Metadata):
-        annotation = annotation.type
-    if isinstance(annotation, inspect.IntType):
-        return _integer_keys(payload, path)
-    if isinstance(annotation, (inspect.StrType, inspect.AnyType)):
-        return payload
-    raise SchemaError(
-        f"Unsupported mapping key type in {format_path(path)}. Use str or int keys."
-    )
+class _Visit(NamedTuple):
+    """Locate a child in its parent's private copy of the input."""
+
+    parent: dict[Any, Any] | list[Any]
+    key: Any
+    schema: inspect.Type
+    path: Path
+
+    def sequence(
+        self, nodes: Sequence[object], schema: inspect.Type
+    ) -> Iterator["_Visit"]:
+        """Visit known items and leave length validation to msgspec."""
+        annotations: Iterable[inspect.Type]
+        if isinstance(schema, inspect.CollectionType):
+            annotations = repeat(schema.item_type, len(nodes))
+        elif isinstance(schema, inspect.TupleType):
+            annotations = schema.item_types[: len(nodes)]
+        else:
+            return
+        prepared = list(nodes)
+        self.parent[self.key] = prepared
+        for index, annotation in enumerate(annotations):
+            yield _Visit(prepared, index, annotation, (*self.path, ("key", index)))
 
 
 class SchemaCheck:
@@ -85,68 +103,72 @@ class SchemaCheck:
     def __init__(self, schema: inspect.Type, *, reject_unknown: bool) -> None:
         self.schema = schema
         self._reject_unknown = reject_unknown
-        self.required = reject_unknown or _has_mappings(schema)
+        self.required = reject_unknown or _has_integer_keys(schema)
         self._members: dict[int, dict[str, inspect.Type]] = {}
 
-    def prepare(self, node: object, schema: inspect.Type, path: Path) -> object:
-        """Restore integer keys only where requested by a mapping annotation."""
-        if isinstance(schema, inspect.Metadata):
-            schema = schema.type
+    def prepare(self, payload: object) -> object:
+        """Walk depth first without consuming a Python call frame per level."""
+        root = [payload]
+        active: set[int] = set()
+        pending = [self._visit(_Visit(root, 0, self.schema, ()), active)]
+        while pending:
+            child = next(pending[-1], None)
+            if child is None:
+                pending.pop()
+            else:
+                pending.append(self._visit(child, active))
+        return root[0]
+
+    def _visit(self, visit: _Visit, active: set[int]) -> Iterator[_Visit]:
+        node = visit.parent[visit.key]
+        if not isinstance(node, (dict, list, tuple)):
+            return
+        schema = _unwrap(visit.schema)
         if isinstance(schema, inspect.UnionType):
             for option in schema.types:
-                node = self.prepare(node, option, path)
-        elif isinstance(node, dict):
-            node = self._mapping(node, schema, path)
-        elif isinstance(node, (list, tuple)):
-            node = self._sequence(node, schema, path)
-        return node
+                yield _Visit(visit.parent, visit.key, option, visit.path)
+            return
+
+        # Only the current path is active. Siblings may share a container.
+        if id(node) in active:
+            raise DTOValidationError("Circular reference in DTO data.")
+        active.add(id(node))
+        if isinstance(node, dict):
+            yield from self._mapping(node, schema, visit)
+        else:
+            yield from visit.sequence(node, schema)
+        active.remove(id(node))
 
     def _mapping(
-        self, payload: dict[str, Any], schema: inspect.Type, path: Path
-    ) -> dict[Any, Any]:
+        self, payload: dict[Any, Any], schema: inspect.Type, visit: _Visit
+    ) -> Iterator[_Visit]:
         if isinstance(schema, inspect.DictType):
-            mapping = _mapping_keys(payload, schema.key_type, path)
-            return {
-                key: self.prepare(child, schema.value_type, (*path, ("key", key)))
-                for key, child in mapping.items()
-            }
-        if isinstance(schema, inspect.DataclassType):
-            return self._dataclass(payload, schema, path)
-        return payload
+            if isinstance(_unwrap(schema.key_type), inspect.IntType):
+                mapping = _integer_keys(payload, visit.path)
+            else:
+                mapping = payload.copy()
+            visit.parent[visit.key] = mapping
+            for key in mapping:
+                yield _Visit(
+                    mapping, key, schema.value_type, (*visit.path, ("key", key))
+                )
+        elif isinstance(schema, inspect.DataclassType):
+            prepared = payload.copy()
+            visit.parent[visit.key] = prepared
+            yield from self._dataclass(prepared, schema, visit.path)
 
     def _dataclass(
         self, payload: dict[str, Any], schema: inspect.DataclassType, path: Path
-    ) -> dict[str, Any]:
+    ) -> Iterator[_Visit]:
         # The root retains the unhashable schema nodes for this cache's lifetime.
         members = self._members.get(id(schema))
         if members is None:
             members = {field.encode_name: field.type for field in schema.fields}
             self._members[id(schema)] = members
-        prepared = payload.copy()
         for key, child in payload.items():
             if self._reject_unknown and key not in members:
                 location = format_path((*path, ("member", key)), "$")
                 raise DTOValidationError(f"Unknown dataclass field: {location}")
             if key in members and isinstance(child, (dict, list, tuple)):
-                prepared[key] = self.prepare(
-                    child, members[key], (*path, ("member", key))
-                )
-        return prepared
-
-    def _sequence(
-        self, nodes: Sequence[object], schema: inspect.Type, path: Path
-    ) -> Sequence[object]:
-        if isinstance(schema, inspect.CollectionType):
-            return [
-                self.prepare(child, schema.item_type, (*path, ("key", index)))
-                for index, child in enumerate(nodes)
-            ]
-        if isinstance(schema, inspect.TupleType):
-            prepared = list(nodes)
-            pairs = zip(nodes, schema.item_types, strict=False)
-            for index, (child, annotation) in enumerate(pairs):
-                prepared[index] = self.prepare(
-                    child, annotation, (*path, ("key", index))
-                )
-            return prepared
-        return nodes
+                annotation = members[key]
+                yield _Visit(payload, key, annotation, (*path, ("member", key)))

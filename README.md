@@ -191,10 +191,11 @@ such as `1` is stored and read back as `"1"`. The same applies to untyped
 dictionaries inside a dataclass. Two keys that would be written identically,
 such as `1` and `"1"`, raise `DTOFieldError` before either value can be lost.
 
-For annotated dataclass mappings, use `str` or `int` keys. Both built-in adapters
-restore `{"1": "active"}` as `{1: "active"}` for a `dict[int, str]` member.
-A `dict[str, str]` member keeps the string key. Other key annotations, including
-`str | int`, raise an error when the mapping is validated.
+Both built-in adapters restore `{"1": "active"}` as `{1: "active"}` for a
+`dict[int, str]` member. Other key annotations, including string literals
+and string-valued enums, keep their usual strict msgspec validation. A
+`dict[str | int, str]` member reads `"1"` as a string because the stored key
+could have come from either type.
 
 Integer keys accept Python integers and their canonical decimal strings
 (`"0"`, `"1"`, `"-2"`). Spellings such as `"-0"`, `"+1"` and `"01"` are rejected

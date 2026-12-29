@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Restore canonical integer keys for annotated dataclass mappings in both storage formats. Reject ambiguous keys on load and report unsupported key annotations, #89
+- Restore canonical integer keys for annotated dataclass mappings in both storage formats. Reject collisions and noncanonical integer spellings while preserving strict validation of other key types, #89
 
 - Reject non-finite float keys before converting mapping keys to strings, #90
 

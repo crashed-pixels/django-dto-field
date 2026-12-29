@@ -1,5 +1,6 @@
 from dataclasses import dataclass
-from typing import Annotated
+from enum import Enum
+from typing import Annotated, Literal
 from unittest.mock import patch
 
 import msgspec
@@ -94,13 +95,81 @@ def test_mapping_key_annotations_keep_msgspec_constraints():
         adapter.from_data({"counters": {"-1": "v"}})
 
 
-def test_ambiguous_key_annotation_has_an_actionable_error():
-    @dataclass
-    class Mixed:
-        counters: dict[str | int, str]
+class Switch(Enum):
+    ON = "on"
 
-    with pytest.raises(SchemaError, match="counters.*str or int"):
-        MsgspecAdapter(Mixed).from_data({"counters": {}})
+
+@dataclass
+class Flags:
+    literal: dict[Literal["on", "off"], bool]
+    switches: dict[Switch, bool]
+    mixed: dict[str | int, bool]
+
+
+@pytest.mark.parametrize("field_class", [DTOField, DTOBinaryField])
+@pytest.mark.parametrize("adapter_class", [MsgspecAdapter, StrictMsgspecAdapter])
+def test_existing_mapping_keys_round_trip(field_class, adapter_class):
+    field = field_class(schema=Flags, adapter=adapter_class)
+    mixed = {"key": True, "1": False, "01": True}
+    payload = {"literal": {"off": False}, "switches": {"on": True}, "mixed": mixed}
+    expected = Flags({"off": False}, {Switch.ON: True}, mixed.copy())
+    assert field.to_python(payload) == expected
+    assert field.clean(payload, None) == expected
+    stored = field.get_db_prep_save(payload, connection)
+    assert field.from_db_value(stored, None, connection) == expected
+    with pytest.raises(DTOFieldError):
+        field.to_python({**payload, "literal": {"maybe": True}})
+    with pytest.raises(DTOFieldError):
+        field.to_python({**payload, "switches": {"maybe": True}})
+    with pytest.raises(DTOFieldError, match="collides"):
+        field.get_db_prep_save({**payload, "mixed": {1: True, "1": False}}, connection)
+
+
+@pytest.mark.parametrize("adapter_class", [MsgspecAdapter, StrictMsgspecAdapter])
+def test_shared_integer_mapping_inside_literal_keys(adapter_class):
+    @dataclass
+    class Groups:
+        labels: dict[Literal["left", "right"], dict[int, str]]
+
+    shared = {"1": "a"}
+    payload = {"labels": {"left": shared, "right": shared}}
+    assert adapter_class(Groups).from_data(payload) == Groups(
+        {"left": {1: "a"}, "right": {1: "a"}}
+    )
+    assert shared == {"1": "a"}
+
+
+@dataclass
+class MappingTree:
+    children: "dict[str, MappingTree]"
+
+
+@dataclass
+class IntegerTree:
+    children: "dict[int, IntegerTree]"
+
+
+@pytest.mark.parametrize("field_class", [DTOField, DTOBinaryField])
+@pytest.mark.parametrize("adapter_class", [MsgspecAdapter, StrictMsgspecAdapter])
+@pytest.mark.parametrize("schema, key", [(MappingTree, "a"), (IntegerTree, 1)])
+def test_deep_recursive_mapping(field_class, adapter_class, schema, key):
+    payload = {"children": {}}
+    for _ in range(200):
+        payload = {"children": {str(key): payload}}
+    field = field_class(schema=schema, adapter=adapter_class)
+    for tree in (field.to_python(payload), field.clean(payload, None)):
+        for _ in range(200):
+            tree = tree.children[key]
+        assert tree.children == {}
+    assert field.get_db_prep_save(payload, connection) is not None
+
+
+@pytest.mark.parametrize("adapter_class", [MsgspecAdapter, StrictMsgspecAdapter])
+def test_recursive_mapping_cycle_is_a_validation_error(adapter_class):
+    payload = {"children": {}}
+    payload["children"]["a"] = payload
+    with pytest.raises(DTOValidationError):
+        adapter_class(MappingTree).from_data(payload)
 
 
 def test_strict_adapter_checks_dataclasses_inside_containers():

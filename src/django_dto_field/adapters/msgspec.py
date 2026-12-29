@@ -111,8 +111,8 @@ class MsgspecAdapter(Generic[DTO]):
 
     Dataclass annotations are validated when loading mappings. Dumped values are
     JSON-compatible, including nested dataclasses and supported temporal values.
-    Typed mappings support string and integer keys. Only canonical decimal
-    strings are restored as integers. Untyped mappings retain their stored keys.
+    Only mappings annotated with integer keys restore canonical decimal strings
+    as integers. Other key annotations use strict :mod:`msgspec` conversion.
     """
 
     _reject_unknown = False
@@ -144,13 +144,15 @@ class MsgspecAdapter(Generic[DTO]):
             return msgspec.convert(
                 self._prepare(payload), type=self.schema, strict=True
             )
+        except RecursionError as error:
+            raise DTOValidationError("DTO nesting limit exceeded.") from error
         except (TypeError, ValueError, msgspec.ValidationError) as error:
             raise DTOValidationError(str(error)) from error
 
     def _prepare(self, payload: dict[str, Any]) -> object:
         if self.schema is dict or not self._checker.required:
             return payload
-        return self._checker.prepare(payload, self._checker.schema, ())
+        return self._checker.prepare(payload)
 
     @cached_property
     def _checker(self) -> SchemaCheck:
