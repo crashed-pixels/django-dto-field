@@ -38,7 +38,7 @@ class Counters:
 
 @dataclass
 class Tree:
-    children: list["Tree"]
+    children: "list[Tree]"
 
 
 def test_recursive_types_without_mappings():
