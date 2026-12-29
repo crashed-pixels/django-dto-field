@@ -29,5 +29,5 @@ class BinaryStorage(JSONStorage):
             raise SerializationError("Expected JSON text or bytes.")
         try:
             return msgspec.json.decode(raw)
-        except (TypeError, ValueError) as error:
+        except (TypeError, ValueError, msgspec.DecodeError) as error:
             raise SerializationError(str(error)) from error
