@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from dataclasses import fields, is_dataclass
 from math import isfinite
-from typing import Any, Generic, TypeGuard, cast
+from typing import Any, Generic, Literal, TypeGuard, cast
 
 import msgspec
 
@@ -16,6 +16,9 @@ from django_dto_field.exceptions.base import (
 )
 
 _SCALAR_TYPES = (str, int, bool, float, type(None))
+_MemberPairs = Iterable[tuple[object, object]]
+_SegmentKind = Literal["key", "member"]
+_KEY_SEGMENT: Literal["key"] = "key"
 
 
 def _string_key(key: object, path: Path) -> str:
@@ -76,29 +79,30 @@ class _KeyCollisionCheck:
         self._names: dict[int, tuple[str, ...]] = {}
 
     def check(self, node: object, path: Path = ()) -> None:
-        if isinstance(node, dict):
-            if _mapping_needs_nested_checks(node, path):
-                self._children(node.items(), path)
-        elif isinstance(node, (list, tuple)):
-            self._children(enumerate(node), path)
-        elif is_dataclass(node) and not isinstance(node, type):
-            self._dataclass(node, path)
-
-    def _children(self, pairs: Iterable[tuple[object, object]], path: Path) -> None:
+        # Recurse from this frame only, preserving one frame per container.
+        pairs, segment = self._members(node, path)
         for key, child in pairs:
             if not _is_scalar(child):
-                self.check(child, (*path, ("key", key)))
+                self.check(child, (*path, (segment, key)))
 
-    def _dataclass(self, node: Any, path: Path) -> None:
+    def _members(self, node: object, path: Path) -> tuple[_MemberPairs, _SegmentKind]:
+        if isinstance(node, dict):
+            if _mapping_needs_nested_checks(node, path):
+                return node.items(), _KEY_SEGMENT
+        elif isinstance(node, (list, tuple)):
+            return enumerate(node), _KEY_SEGMENT
+        elif is_dataclass(node) and not isinstance(node, type):
+            return self._dataclass(node), "member"
+        return (), _KEY_SEGMENT
+
+    def _dataclass(self, node: Any) -> Iterable[tuple[str, object]]:
         identity = id(type(node))
         names = self._names.get(identity)
         if names is None:
             names = tuple(field.name for field in fields(node))
             self._names[identity] = names
         for name in names:
-            member = getattr(node, name)
-            if not _is_scalar(member):
-                self.check(member, (*path, ("member", name)))
+            yield name, getattr(node, name)
 
 
 class MsgspecAdapter(Generic[DTO]):

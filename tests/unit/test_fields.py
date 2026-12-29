@@ -285,3 +285,23 @@ def test_default_hooks_share_one_dump(field_class, operation, monkeypatch):
     else:
         assert field.get_db_prep_save(user, connection) is not None
     assert dumps == [user]
+
+
+@pytest.mark.parametrize("field_class", FIELDS)
+@pytest.mark.parametrize("operation", ["to_python", "clean", "get_db_prep_save"])
+def test_deeply_nested_mapping_field_operations(field_class, operation):
+    payload = {"leaf": 0}
+    for _ in range(600):
+        payload = {"nested": payload}
+
+    field = field_class()
+    if operation == "get_db_prep_save":
+        prepared = field.get_db_prep_save(payload, connection)
+        result = field.from_db_value(prepared, None, connection)
+    elif operation == "clean":
+        result = field.clean(payload, None)
+    else:
+        result = field.to_python(payload)
+    for _ in range(600):
+        result = result["nested"]
+    assert result == {"leaf": 0}
