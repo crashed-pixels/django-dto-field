@@ -298,3 +298,32 @@ def test_field_reports_key_collisions_as_a_django_error():
     with pytest.raises(DTOFieldError) as error:
         field.to_python({"nested": {1: "first", "1": "second"}})
     assert isinstance(error.value.__cause__, SerializationError)
+
+
+def test_adapter_dump_accepts_deeply_nested_mappings():
+    payload = {"leaf": 0}
+    for _ in range(600):
+        payload = {"nested": payload}
+
+    result = MsgspecAdapter(dict).to_data(payload)
+    for _ in range(600):
+        result = result["nested"]
+    assert result == {"leaf": 0}
+
+
+def test_deep_key_collision_keeps_the_complete_path():
+    payload = {1: "first", "1": "second"}
+    for _ in range(600):
+        payload = {"nested": payload}
+
+    with pytest.raises(SerializationError) as error:
+        MsgspecAdapter(dict).to_data(payload)
+    assert "['nested']" * 600 in str(error.value)
+    assert "collides with" in str(error.value)
+
+
+def test_recursive_mapping_raises_serialization_error():
+    payload = {}
+    payload["nested"] = payload
+    with pytest.raises(SerializationError):
+        MsgspecAdapter(dict).to_data(payload)

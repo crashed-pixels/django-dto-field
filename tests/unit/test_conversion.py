@@ -141,3 +141,23 @@ def test_recursive_mapping_raises_library_error_during_float_validation():
     payload["nested"] = payload
     with pytest.raises(DTOError, match="nesting"):
         DTOConverter(dict).from_data(payload)
+
+
+def test_converter_load_accepts_deeply_nested_mappings():
+    payload = {"leaf": 0}
+    for _ in range(600):
+        payload = {"nested": payload}
+
+    result = DTOConverter(dict).from_data(payload)
+    for _ in range(600):
+        result = result["nested"]
+    assert result == {"leaf": 0}
+
+
+def test_deep_mapping_rejects_nonfinite_float():
+    payload = {"leaf": float("inf")}
+    for _ in range(600):
+        payload = {"nested": payload}
+
+    with pytest.raises(DTOError, match="finite"):
+        DTOConverter(dict).from_data(payload)
