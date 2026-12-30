@@ -184,7 +184,24 @@ and apply migrations, then run the database operations in the Django shell.
 {'kind': 'signup'}
 ```
 
-Mapping keys are stored as strings, so a key such as `1` is written as `"1"` and keeps working. If two distinct keys of one mapping would share the same string form, for example `1` and `"1"` in the same dictionary, the field raises `DTOFieldError` instead of silently keeping only one of the values. The message names the affected mapping, including mappings nested in sequences and dataclass members.
+### Mapping keys
+
+Both storage formats use JSON object keys. With the default `dict` schema, a key
+such as `1` is stored and read back as `"1"`. The same applies to untyped
+dictionaries inside a dataclass. Two keys that would be written identically,
+such as `1` and `"1"`, raise `DTOFieldError` before either value can be lost.
+
+Both built-in adapters restore `{"1": "active"}` as `{1: "active"}` for a
+`dict[int, str]` member. Other key annotations, including string literals
+and string-valued enums, keep their usual strict msgspec validation. A
+`dict[str | int, str]` member reads `"1"` as a string because the stored key
+could have come from either type.
+
+Integer keys accept Python integers and their canonical decimal strings
+(`"0"`, `"1"`, `"-2"`). Spellings such as `"-0"`, `"+1"` and `"01"` are rejected
+even when they occur alone. For example, a stored mapping with both `"0"` and
+`"-0"` raises `DTOFieldError` on read. The error identifies the nested mapping.
+Value annotations remain strict.
 
 ## Supported DTO types
 

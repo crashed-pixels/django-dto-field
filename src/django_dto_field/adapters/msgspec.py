@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import fields, is_dataclass
+from functools import cached_property
 from math import isfinite
 from typing import Any, Generic, TypeGuard, cast
 
@@ -9,6 +10,7 @@ import msgspec
 
 from django_dto_field.adapters.base import DTO
 from django_dto_field.adapters.paths import Path, format_path
+from django_dto_field.adapters.schema import SchemaCheck
 from django_dto_field.exceptions.base import (
     DTOValidationError,
     SchemaError,
@@ -109,7 +111,11 @@ class MsgspecAdapter(Generic[DTO]):
 
     Dataclass annotations are validated when loading mappings. Dumped values are
     JSON-compatible, including nested dataclasses and supported temporal values.
+    Only mappings annotated with integer keys restore canonical decimal strings
+    as integers. Other key annotations use strict :mod:`msgspec` conversion.
     """
+
+    _reject_unknown = False
 
     def __init__(self, schema: type[DTO]) -> None:
         supported_schema = isinstance(schema, type) and (
@@ -135,6 +141,22 @@ class MsgspecAdapter(Generic[DTO]):
     def from_data(self, payload: dict[str, Any]) -> DTO:
         """Reconstruct nested dataclasses, strictly validating annotations."""
         try:
-            return msgspec.convert(payload, type=self.schema, strict=True)
-        except (TypeError, ValueError) as error:
+            return msgspec.convert(
+                self._prepare(payload), type=self.schema, strict=True
+            )
+        except RecursionError as error:
+            raise DTOValidationError("DTO nesting limit exceeded.") from error
+        except (TypeError, ValueError, msgspec.ValidationError) as error:
             raise DTOValidationError(str(error)) from error
+
+    def _prepare(self, payload: dict[str, Any]) -> object:
+        if self.schema is dict or not self._checker.required:
+            return payload
+        return self._checker.prepare(payload)
+
+    @cached_property
+    def _checker(self) -> SchemaCheck:
+        """Resolve forward references on first use."""
+        return SchemaCheck(
+            msgspec.inspect.type_info(self.schema), reject_unknown=self._reject_unknown
+        )
