@@ -1,6 +1,7 @@
 """Integrate DTO conversion with Django field lifecycle hooks."""
 
 from collections.abc import Sequence
+from types import MethodType
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, cast
 
 from django import forms
@@ -18,6 +19,15 @@ if TYPE_CHECKING:
     Field = models.Field[Any, Any]
 else:
     Field = models.Field
+
+
+def _is_standard_hook(hook: object, implementation: object, field: Field) -> bool:
+    """Check the actual bound hook, including its owning field instance."""
+    return (
+        isinstance(hook, MethodType)
+        and hook.__self__ is field
+        and hook.__func__ is implementation
+    )
 
 
 class DTODeferredAttribute(DeferredAttribute):
@@ -42,6 +52,7 @@ class DTODeferredAttribute(DeferredAttribute):
             raise AttributeError(self.field.attname) from None
 
 
+# Keep Django's field hooks together so their conversion order is visible.
 class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
     """Core logic for handling DTOs in Django fields.
 
@@ -60,80 +71,22 @@ class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
     * :class:`~django_dto_field.fields.binary.DTOBinaryField` for binary columns.
     * :class:`~django_dto_field.fields.json.DTOField` for native JSON columns.
 
-    Schema
-    ------
+    The schema and adapter classes are preserved in Django migrations.
+    Without a schema, the field works with dictionaries. The default
+    :class:`~django_dto_field.adapters.msgspec.MsgspecAdapter` supports
+    dictionaries and dataclasses. A custom adapter may return a DTO whose
+    class differs from the schema class.
 
-    Set ``schema`` to an importable dataclass class for typed validation and
-    reconstruction. Without a schema, the field works with dictionaries.
-    Schema and adapter classes are preserved in Django migrations.
+    Assignment validates the schema by default and keeps the assigned value.
+    Literal writes convert and validate the value, including any mutations
+    made since assignment. Storage encodes the validated payload for the
+    native field. Reloading from the database reconstructs the DTO.
+    Calling ``full_clean()`` also runs Django field validators on the encoded
+    storage value.
 
-    Adapter
-    -------
-
-    ``adapter`` selects the schema-specific validation and conversion strategy.
-    The default is :class:`~django_dto_field.adapters.msgspec.MsgspecAdapter`,
-    which handles dictionaries and dataclasses. Custom adapters may return a DTO
-    whose class differs from the schema class.
-
-    Converter
-    ---------
-
-    :class:`~django_dto_field.conversion.converter.DTOConverter` coordinates
-    conversion between DTOs and mappings. Storage handles the native field value.
-
-    Let's say you have this DTO dataclass:
-
-    >>> from dataclasses import dataclass
-
-    >>> @dataclass
-    ... class Address:
-    ...     city: str
-
-    >>> @dataclass
-    ... class Customer:
-    ...     name: str
-    ...     address: Address
-
-    And define Django model like this:
-
-    >>> from django.db import models
-    >>> from django_dto_field.fields.json import DTOField
-    >>> class Order(models.Model):
-    ...     customer = DTOField(schema=Customer)
-
-    Save an instance after creating the model's database table:
-
-    >>> order = Order.objects.create(
-    ...     customer=Customer(
-    ...         name="Alice",
-    ...         address=Address(city="London"),
-    ...     )
-    ... )
-
-    During a literal write, the converter:
-
-    #. Recognizes the DTO through its adapter.
-    #. Converts the DTO to a JSON-compatible dictionary.
-    #. Validates the dictionary through the adapter before storage.
-
-    The converter coordinates conversion and validation; it does not write
-    to the database. Assignment validates the schema by default. Call
-    ``full_clean()`` to run Django field validators as well as schema validation.
-
-    Storage
-    -------
-
-    Basic usage of mixin is:
-
-    >>> from django.db.models import BinaryField
-    >>> from django_dto_field.storage.binary import BinaryStorage
-    >>> class MyDTOField(DTOFieldMixin, BinaryField):
-    ...     storage = BinaryStorage()
-
-    Storage strategies convert mappings to native Django field values:
-
-    * :class:`~django_dto_field.storage.json.JSONStorage` leaves JSON values native.
-    * :class:`~django_dto_field.storage.binary.BinaryStorage` produces JSON bytes.
+    Conversion and serialization errors are translated to
+    :class:`~django_dto_field.exceptions.django.DTOFieldError` at the field
+    boundary. See the project README for model and custom adapter examples.
     """
 
     empty_strings_allowed = False
@@ -169,14 +122,19 @@ class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
         return name, path, args, kwargs
 
     def to_python(self, value: Any) -> DTO | None:  # noqa: WPS110
+        """Validate a DTO or reconstruct one from an accepted input.
+
+        :param value: An existing DTO, mapping, encoded value, or ``None``.
+        :raises ~django_dto_field.exceptions.django.DTOFieldError:
+            If conversion or validation fails.
+        """
         if value is None:
             return None
         with field_errors():
             if self.converter.is_instance(value):
                 self.converter.to_data(value)
                 return value
-            payload = value if isinstance(value, dict) else self.storage.decode(value)
-            return self.converter.from_data(payload)
+            return self._load_dto(value)
 
     def from_db_value(
         self,
@@ -189,38 +147,94 @@ class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
     def get_prep_value(self, value: Any) -> Any:  # noqa: WPS110
         if hasattr(value, "resolve_expression"):
             return value
-        return self._prepare(value)
+        return self._encode_for_storage(value)
+
+    def clean(self, value: Any, model_instance: models.Model | None) -> DTO | None:  # noqa: WPS110
+        """Convert the input and run Django field validation.
+
+        Standard hooks share the validated payload. Overrides run through
+        Django's normal hook sequence.
+
+        :param value: The input to convert and validate.
+        :param model_instance: Model instance passed to Django's field hooks.
+        :raises ~django_dto_field.exceptions.django.DTOFieldError:
+            If DTO conversion or encoding fails.
+        """
+        if (
+            value is None
+            or not _is_standard_hook(self.to_python, DTOFieldMixin.to_python, self)
+            or not _is_standard_hook(self.validate, DTOFieldMixin.validate, self)
+            or not _is_standard_hook(
+                self.run_validators, DTOFieldMixin.run_validators, self
+            )
+        ):
+            # Custom hooks can change the value between validation steps.
+            return cast("DTO | None", super().clean(value, model_instance))
+
+        with field_errors():
+            converted, payload = self._convert_and_dump(value)
+        self._validate_logical(converted, model_instance)
+        with field_errors():
+            prepared = self.storage.encode(payload)
+        models.Field.run_validators(self, prepared)
+        return converted
 
     def validate(self, value: Any, model_instance: models.Model | None) -> None:  # noqa: WPS110
-        # Validate blank/null/choices on the logical value, not encoded '{}'.
-        if value is None and not self.null:
-            raise DTOFieldError(self.error_messages["null"], code="null")
-        if not self.blank and value in self.empty_values:
-            raise DTOFieldError(self.error_messages["blank"], code="blank")
-        models.Field.validate(self, value, model_instance)
-        self._prepare(value)
+        self._validate_logical(value, model_instance)
+        self._encode_for_storage(value)
 
     def run_validators(self, value: Any) -> None:  # noqa: WPS110
-        super().run_validators(self._prepare(value))
+        super().run_validators(self._encode_for_storage(value))
 
     def value_to_string(self, obj: models.Model) -> Any:  # noqa: WPS110
-        """Serialize a DTO or assigned mapping without replacing the field value."""
+        """Serialize any accepted input without replacing the field value."""
         instance = self.value_from_object(obj)
         if instance is None:
             return None
         with field_errors():
-            if isinstance(instance, dict) and not self.converter.is_instance(instance):
-                instance = self.converter.from_data(instance)
-            return self.converter.to_data(instance)
+            _, payload = self._convert_and_dump(instance)
+            return payload
 
     def formfield(self, **kwargs: Any) -> forms.Field | None:
         return super().formfield(
             **{"form_class": DTOFormField, "converter": self.converter, **kwargs}
         )
 
-    def _prepare(self, instance: Any) -> object:
-        converted = self.to_python(instance)
-        if converted is None:
+    def _validate_logical(
+        self,
+        logical_value: Any,
+        model_instance: models.Model | None,
+    ) -> None:
+        # Validate blank/null/choices on the logical value, not encoded '{}'.
+        if logical_value is None and not self.null:
+            raise DTOFieldError(self.error_messages["null"], code="null")
+        if not self.blank and logical_value in self.empty_values:
+            raise DTOFieldError(self.error_messages["blank"], code="blank")
+        models.Field.validate(self, logical_value, model_instance)
+
+    def _load_dto(self, raw: object) -> DTO:
+        payload = raw if isinstance(raw, dict) else self.storage.decode(raw)
+        return self.converter.from_data(payload)
+
+    def _convert_and_dump(self, instance: object) -> tuple[DTO, dict[str, Any]]:
+        converted = (
+            instance
+            if self.converter.is_instance(instance)
+            else self._load_dto(instance)
+        )
+        # to_data validates the dump, including changes since assignment.
+        return converted, self.converter.to_data(converted)
+
+    def _encode_for_storage(self, instance: object) -> object:
+        """Validate and encode input for the native Django field."""
+        if not _is_standard_hook(self.to_python, DTOFieldMixin.to_python, self):
+            converted = self.to_python(instance)
+            if converted is None:
+                return None
+            with field_errors():
+                return self.storage.encode(self.converter.to_data(converted))
+        if instance is None:
             return None
         with field_errors():
-            return self.storage.encode(self.converter.to_data(converted))
+            _, payload = self._convert_and_dump(instance)
+            return self.storage.encode(payload)

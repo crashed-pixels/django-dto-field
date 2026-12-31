@@ -7,17 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added `make benchmark` to compare native Django fields, DTO fields and `StrictMsgspecAdapter` across three payload sizes on SQLite, #80
+
+- `DTOField` and `DTOBinaryField` now accept `adapter=StrictMsgspecAdapter` to reject unknown dataclass fields and report their paths during reads and writes. The default adapter still ignores unknown fields, #72
+
 ### Changed
+
+- Reduced repeated DTO conversions during writes and `full_clean()` for `DTOField` and `DTOBinaryField`. Nested validation now reuses dataclass metadata, skips unnecessary scalar checks and formats error paths only on failure. Each write still validates the current value, including changes made after assignment, #80
 
 - Updated the JSON null regression test to distinguish JSON `null` from SQL `NULL` and avoid the deprecated exact lookup on Django 6.1, #77
 
 ### Fixed
+
+- Deleting a loaded DTO model attribute now discards the instance-local value and restores Django deferred loading on next access, #87
+
+- Restore canonical integer keys for annotated dataclass mappings in both storage formats. Reject collisions and noncanonical integer spellings while preserving strict validation of other key types, #89
+
+- Reject non-finite float keys before converting mapping keys to strings, #90
+
+- Django fixtures now serialize JSON text and binary buffers assigned to `DTOBinaryField` without reloading the model from the database, #88
 
 - DTO fields now reject a mapping whose distinct keys would share one string form, such as `1` and `"1"`, with `DTOFieldError` naming the affected mapping instead of silently dropping a value during conversion, #73
 
 - Django JSON fixtures now serialize mappings assigned to DTO fields before a database reload, #74
 
 - `DTOField` and `DTOBinaryField` now reject `NaN`, `Infinity`, and `-Infinity` with `DTOFieldError` before saving, including in nested DTOs. This prevents silent conversion to `null` in binary storage and database errors in JSON storage, #71
+
+- Preserve instance-level Django field hooks during optimized validation and write preparation for both DTO fields, #106
 
 ## [1.1.0] 2026-10-17
 

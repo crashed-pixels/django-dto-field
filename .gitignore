@@ -1,5 +1,7 @@
 # AI
 .continue
+.agents/
+/skills-lock.json
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -52,6 +54,8 @@ coverage.xml
 *.py,cover
 .hypothesis/
 .pytest_cache/
+/benchmark.json
+/.benchmarks/
 cover/
 
 # Translations

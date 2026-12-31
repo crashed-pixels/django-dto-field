@@ -48,9 +48,9 @@ We require **100% statement and branch coverage** for all new and existing runti
 ### 3. Linting and Formatting
 We use a hybrid approach for linting to ensure both modern formatting and strict architectural rules:
 *   **Ruff:** Checks Python errors and import ordering, verifies docstring presence in `src/`, and formats both `src/` and `tests/`.
-*   **Flake8 + Wemake Python Styleguide (WPS):** Checks `src/` with WPS rules. Django override parameter names are retained for keyword compatibility, with narrow inline suppressions where necessary.
+*   **Flake8 + Wemake Python Styleguide (WPS):** Checks `src/` with WPS rules. Django override parameter names are retained for keyword compatibility, with narrow inline suppressions where necessary. Give private helpers descriptive names and explain any remaining suppression next to the code when its purpose is not clear.
 *   Package `__init__.py` files contain only docstrings, with no executable code or re-exports. Import classes from concrete modules.
-*   Document source modules and classes in reStructuredText for Sphinx. Use literal double backticks, qualified `:class:` references, and `:param:` / `:raises:` fields where useful. `make lint` checks that module, package, and public-class docstrings exist.
+*   Document source modules and classes in reStructuredText for Sphinx. Use literal double backticks, qualified `:class:` references, and `:param:` / `:raises:` fields where useful. `make lint` checks that module, package, and public-class docstrings exist. Keep lifecycle guarantees and errors in the API docstrings, with worked examples in the README.
 
 Run `make format` to apply Ruff's available automatic fixes and format the code. Run `make lint` to check all linting rules.
 
@@ -61,11 +61,15 @@ We use a `Makefile` to standardize development workflows. Python tools run throu
 | Command | Description |
 | :--- | :--- |
 | `make test` | Run all unit and Django E2E tests with statement/branch coverage (alias for `make unit`). |
+| `make benchmark` | Compare [field performance](benchmarks/README.md) on in-memory SQLite. Prints medians and interquartile ranges by operation and payload size. |
 | `make e2e` | Run Django E2E tests on the selected database (SQLite by default), without parallel workers or the coverage gate. Uses already-installed dependencies. |
 | `make typing` | Run strict `mypy` type checks on the `src` directory. |
 | `make lint` | Run Ruff lint/format checks on source and tests, plus docstring-presence and WPS checks on source. |
 | `make format` | Apply Ruff's available automatic fixes and format source and tests. |
 | `make all-checks` | Clean caches and coverage output, then run linting, typing, and tests (recommended before a PR). |
+
+To save timings, payload sizes and conversion allocation peaks locally, run
+`PYTEST_ADDOPTS=--benchmark-json=benchmark.json make benchmark`.
 
 The E2E test app is unmigrated: Django creates its tables from the current
 models when pytest sets up the test database. Changes to test models do not

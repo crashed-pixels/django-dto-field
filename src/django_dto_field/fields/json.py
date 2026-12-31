@@ -41,7 +41,7 @@ class DTOField(DTOFieldMixin[DTO], JSONField):
     def get_prep_value(self, value: Any) -> Any:  # noqa: WPS110
         # Lookup operands may be JSON scalars or partial objects, not full DTOs.
         if not isinstance(value, dict) and self.converter.is_instance(value):
-            return self._prepare(value)
+            return self._encode_for_storage(value)
         return value
 
     def get_db_prep_save(
@@ -57,5 +57,5 @@ class DTOField(DTOFieldMixin[DTO], JSONField):
             if prepared.value is not None:
                 prepared = prepared.value
         if not hasattr(prepared, "resolve_expression"):
-            prepared = self._prepare(prepared)
+            prepared = self._encode_for_storage(prepared)
         return super().get_db_prep_save(prepared, connection)

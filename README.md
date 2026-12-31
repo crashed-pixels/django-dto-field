@@ -184,13 +184,50 @@ and apply migrations, then run the database operations in the Django shell.
 {'kind': 'signup'}
 ```
 
-Mapping keys are stored as strings, so a key such as `1` is written as `"1"` and keeps working. If two distinct keys of one mapping would share the same string form, for example `1` and `"1"` in the same dictionary, the field raises `DTOFieldError` instead of silently keeping only one of the values. The message names the affected mapping, including mappings nested in sequences and dataclass members.
+### Mapping keys
+
+Both storage formats use JSON object keys. With the default `dict` schema, a key
+such as `1` is stored and read back as `"1"`. The same applies to untyped
+dictionaries inside a dataclass. Two keys that would be written identically,
+such as `1` and `"1"`, raise `DTOFieldError` before either value can be lost.
+
+Both built-in adapters restore `{"1": "active"}` as `{1: "active"}` for a
+`dict[int, str]` member. Other key annotations, including string literals
+and string-valued enums, keep their usual strict msgspec validation. A
+`dict[str | int, str]` member reads `"1"` as a string because the stored key
+could have come from either type.
+
+Integer keys accept Python integers and their canonical decimal strings
+(`"0"`, `"1"`, `"-2"`). Spellings such as `"-0"`, `"+1"` and `"01"` are rejected
+even when they occur alone. For example, a stored mapping with both `"0"` and
+`"-0"` raises `DTOFieldError` on read. The error identifies the nested mapping.
+Value annotations remain strict.
 
 ## Supported DTO types
 
 The default adapter supports dataclasses and dictionaries. Dataclasses require an explicit, importable `schema` class. Dictionaries have no declared member schema, but the field still checks that they can be converted to JSON-compatible data.
 
 If you would like support for another DTO type, please open an issue in the [issue tracker](https://github.com/crashed-pixels/django-dto-field/issues). You can also provide an importable `adapter=` class implementing `DTOAdapter` from `django_dto_field.adapters.base`. Pull requests are welcome!
+
+### Unknown fields during schema changes
+
+By default in 1.x, both `DTOField` and `DTOBinaryField` check dataclass member types but ignore unknown keys. During a rolling deployment or after a rollback, an older worker can read a customer with new fields such as `v2` and `address.zip`. Calling `save()` on that model writes the older DTO back without those fields, even if the worker never edited the customer.
+
+To reject unknown dataclass fields, enable `StrictMsgspecAdapter` on workers **before** newer versions start writing new keys. Keep it enabled in any version you might roll back to.
+
+```python
+from django.db import models
+from django_dto_field.adapters.strict import StrictMsgspecAdapter
+from django_dto_field.fields.binary import DTOBinaryField
+from django_dto_field.fields.json import DTOField
+from app.my_dto import Customer
+
+class Order(models.Model):
+    customer = DTOField(schema=Customer, adapter=StrictMsgspecAdapter)
+    snapshot = DTOBinaryField(schema=Customer, adapter=StrictMsgspecAdapter)
+```
+
+Django records the adapter in migrations. Reading an incompatible DTO or writing a mapping with an unknown member raises `DTOFieldError` with a path such as `$.address.zip`. Dictionary keys remain unrestricted. Older workers will be unable to load incompatible rows, so deploy readers that understand new fields before writing them. The check only examines the supplied data; it cannot detect concurrent changes to a row loaded earlier.
 
 ### User-defined adapters
 

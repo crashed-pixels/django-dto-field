@@ -1,7 +1,7 @@
 """Translate internal failures at the Django boundary, retaining their causes."""
 
-from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import ContextDecorator
+from types import TracebackType
 
 from django.core.exceptions import ValidationError
 
@@ -17,10 +17,25 @@ class DTOFieldError(ValidationError, DTOError):
     """
 
 
-@contextmanager
-def field_errors() -> Generator[None]:
+class _FieldErrors(ContextDecorator):
+    """Translate DTO errors without storing state between uses."""
+
+    def __enter__(self) -> None:
+        """Enter the stateless translation boundary."""
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        if isinstance(exc, DTOError):
+            raise DTOFieldError(str(exc), code="invalid_dto") from exc
+
+
+_FIELD_ERRORS = _FieldErrors()
+
+
+def field_errors() -> _FieldErrors:
     """Translate library failures while preserving their original cause."""
-    try:
-        yield
-    except DTOError as error:
-        raise DTOFieldError(str(error), code="invalid_dto") from error
+    return _FIELD_ERRORS

@@ -1,5 +1,9 @@
 # Repository guidance
 
+Keep shared agent instructions in this root `AGENTS.md`. Each developer manages their own skills locally. Do not commit `.agents/` or `skills-lock.json`.
+
+When skill examples conflict with this guide, follow the repository rules below. In particular, keep `__init__.py` files docstring-only, format with Ruff, and use reStructuredText docstrings.
+
 ## Commands and verification
 
 - Run commands from the repository root. `uv sync` installs the library and dev dependencies; CI tests Python 3.10–3.14.
@@ -24,6 +28,7 @@
 - Validators receive storage values (JSON mappings or bytes); binary `max_length` measures serialized bytes and is checked during field validation, not automatically on save. Assigning or saving dictionary input does not replace the in-memory attribute with a DTO; `full_clean()` or `refresh_from_db()` performs that conversion. Binary fields retain Django's `editable=False` default.
 - JSON key lookups accept partial/scalar operands and projections return native values. Do not apply whole-DTO validation in `DTOField.get_prep_value()` or to `KeyTransform` results. Preserve the distinction between SQL NULL and `Value(None)` JSON null.
 - The `TYPE_CHECKING` base aliases supply Django field generics to mypy without runtime subscription.
+- Preserve Django hook keyword names even when they require a narrow WPS suppression. Name private helpers for the conversion they perform and keep the lifecycle and error contract in API docstrings. Use the README for worked examples.
 
 ## Documentation
 
