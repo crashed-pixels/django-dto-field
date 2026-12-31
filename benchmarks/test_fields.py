@@ -3,6 +3,7 @@
 import sqlite3
 import tracemalloc
 from dataclasses import asdict, dataclass
+from unittest.mock import patch
 
 import msgspec
 import pytest
@@ -146,6 +147,42 @@ def test_save(benchmark, case):
         rounds=51,
         warmup_rounds=3,
     )
+
+
+@pytest.mark.parametrize("kind", ("json_dataclass", "binary_dataclass"))
+@pytest.mark.parametrize("size", ("medium", "large"))
+@pytest.mark.parametrize("operation", ("full_clean", "update", "get"))
+def test_loaded_dataclass(benchmark, case, operation):
+    benchmark.group = operation
+    model, value, field, _ = case
+    pk = model.objects.create(payload=value).pk
+
+    def setup():
+        if operation == "get":
+            return (), {"pk": pk}
+        return (model.objects.get(pk=pk),), {}
+
+    target = {
+        "full_clean": model.full_clean,
+        "update": model.save,
+        "get": model.objects.get,
+    }[operation]
+    benchmark.pedantic(target, setup=setup, rounds=101, warmup_rounds=5)
+
+    # Count a single equivalent operation without timing instrumentation.
+    args, kwargs = setup()
+    adapter = field.converter._adapter
+    with (
+        patch.object(adapter, "from_data", wraps=adapter.from_data) as from_data,
+        patch.object(adapter, "to_data", wraps=adapter.to_data) as to_data,
+    ):
+        result = target(*args, **kwargs)
+    benchmark.extra_info.update(
+        from_data=from_data.call_count,
+        to_data=to_data.call_count,
+    )
+    row = result if operation == "get" else args[0]
+    assert row.payload == model.objects.get(pk=pk).payload == value
 
 
 def test_bulk_create(benchmark, case):
