@@ -17,7 +17,7 @@ from django_dto_field.exceptions.base import (
     SerializationError,
 )
 
-_OTHER_SCALAR_TYPES = (bool, float, type(None))
+_SCALAR_TYPES = (str, int, bool, float, type(None))
 
 
 def _string_key(key: object, path: Path) -> str:
@@ -56,8 +56,7 @@ def _reject_normalized_key_collisions(  # noqa: WPS210
 def _is_scalar(node: object) -> bool:
     """Recognize built-in scalar leaves."""
     # Exact types preserve traversal for subclasses that can be dataclasses.
-    kind = type(node)
-    return kind is str or kind is int or kind in _OTHER_SCALAR_TYPES
+    return type(node) in _SCALAR_TYPES  # noqa: WPS516
 
 
 def _mapping_needs_nested_checks(node: dict[Any, Any], path: Path) -> bool:

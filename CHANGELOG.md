@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Reused dataclass type checks within each DTO dump. Every instance still has its members checked for mapping key collisions, #76
+
 - Reduced repeated DTO conversions during writes and `full_clean()` for `DTOField` and `DTOBinaryField`. Nested validation now reuses dataclass metadata, skips unnecessary scalar checks and formats error paths only on failure. Each write still validates the current value, including changes made after assignment, #80
 
 - Updated the JSON null regression test to distinguish JSON `null` from SQL `NULL` and avoid the deprecated exact lookup on Django 6.1, #77

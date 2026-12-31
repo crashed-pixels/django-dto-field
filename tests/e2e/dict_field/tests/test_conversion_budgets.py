@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models.signals import pre_init
 
 from dict_field.models import Address, DataclassModel, OptOutModel, UserDTO
 from django_dto_field.exceptions.django import DTOFieldError
@@ -78,3 +79,35 @@ def test_nested_mutation_is_revalidated(model, field_name, step):
     with pytest.raises(ValidationError) as error:
         user.full_clean()
     assert error.value.error_dict[field_name][0].code == "invalid_dto"
+
+
+@pytest.mark.parametrize("field_name", ("json", "binary"))
+def test_clean_reassignment_detects_mutation_by_validator(field_name, monkeypatch):
+    user = loaded_user(DataclassModel)
+    field = DataclassModel._meta.get_field(field_name)
+
+    def mutate_user(storage_value):
+        getattr(user, field_name).address.city = None
+
+    monkeypatch.setattr(field, "validators", [mutate_user])
+    with pytest.raises(ValidationError) as error:
+        user.full_clean()
+    assert error.value.error_dict[field_name][0].code == "invalid_dto"
+
+
+@pytest.mark.parametrize("field_name", ("json", "binary"))
+def test_hydration_detects_mutation_between_conversion_and_assignment(field_name):
+    user = loaded_user(DataclassModel)
+    field = DataclassModel._meta.get_field(field_name)
+    position = DataclassModel._meta.concrete_fields.index(field)
+
+    def mutate_dto(sender, args, **kwargs):
+        args[position].address.city = None
+
+    pre_init.connect(mutate_dto, sender=DataclassModel)
+    try:
+        with pytest.raises(DTOFieldError) as error:
+            DataclassModel.objects.get(pk=user.pk)
+        assert error.value.code == "invalid_dto"
+    finally:
+        pre_init.disconnect(mutate_dto, sender=DataclassModel)

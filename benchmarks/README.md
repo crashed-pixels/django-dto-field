@@ -63,7 +63,10 @@ in a separate, untimed operation and exports them in `extra_info`.
 The field now shares a validated mapping during standard cleaning and
 validates each DTO once per write. Django assigns the cleaned value back to
 the instance and assigns reconstructed DTOs during loading. With assignment
-validation enabled, both assignments trigger another validation.
+validation enabled, both assignments trigger another validation. A field
+validator with access to the instance can mutate its DTO during cleaning.
+On reads, a `pre_init` receiver can change the reconstructed DTO before
+the constructor assigns it. The assignment check catches both mutations.
 
 Median (interquartile range) in microseconds over 101 rounds after five
 warmups, with Python 3.14.6, Django 6.1.1, msgspec 0.22.0 and SQLite 3.53.3:
@@ -97,3 +100,25 @@ for rev in f91a17e 8a46480 11f235d; do
         --benchmark-disable-gc --benchmark-json="$results/$rev.json"
 done
 ```
+
+### Repeated dataclasses
+
+The key collision check now recognizes repeated dataclass types from
+the field names collected during the same dump. For an order containing
+200 items, this reduces `is_dataclass()` calls in the check from 201 to
+two (one order type and one item type). Each item's values are still
+checked. The adapter call counts above remain unchanged.
+
+The table compares `2405dcd` with the optimized code using the same
+single-row benchmark and environment as above. Times are the median of
+three run medians in microseconds, alternating which revision ran first.
+Small differences can fall within normal run-to-run variation.
+
+| Operation | Items | JSON before | JSON after | Binary before | Binary after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `full_clean()` | 10 | 28.0 | 26.8 | 28.2 | 26.8 |
+| `full_clean()` | 200 | 276.1 | 250.2 | 280.4 | 254.7 |
+| `save()` | 10 | 65.5 | 64.0 | 60.4 | 59.5 |
+| `save()` | 200 | 240.9 | 227.5 | 191.9 | 179.1 |
+| `get()` | 10 | 76.0 | 75.7 | 73.8 | 72.9 |
+| `get()` | 200 | 280.6 | 263.9 | 259.0 | 240.7 |
