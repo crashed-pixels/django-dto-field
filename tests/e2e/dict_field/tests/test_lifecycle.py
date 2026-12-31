@@ -175,6 +175,7 @@ def test_migration_serialization_renders_historical_field_behavior(model):
         model_state.fields[name] = eval(source, namespace)
     state.add_model(model_state)
     historical = state.apps.get_model("dict_field", model.__name__)
+    assert historical.check() == []
     field = historical._meta.get_field("json")
     if model is MappingModel:
         assert field.schema is MessageSchema

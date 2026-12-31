@@ -1,8 +1,7 @@
 """Integrate DTO conversion with Django field lifecycle hooks."""
 
-from collections.abc import Sequence
 from types import MethodType
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Sequence, cast
 
 from django import forms
 from django.db import models
@@ -12,6 +11,7 @@ from django.db.models.query_utils import DeferredAttribute
 from django_dto_field.adapters.base import DTO, DTOAdapter
 from django_dto_field.conversion.converter import DTOConverter
 from django_dto_field.exceptions.django import DTOFieldError, field_errors
+from django_dto_field.fields.checks import CheckMessages, check_migration_classes
 from django_dto_field.forms.json import DTOFormField
 from django_dto_field.storage.json import JSONStorage
 
@@ -102,6 +102,13 @@ class DTOFieldMixin(Field, Generic[DTO]):  # noqa: WPS214
                 self.schema, adapter=adapter
             )
         super().__init__(*args, **kwargs)
+
+    def check(self, **kwargs: Any) -> CheckMessages:
+        """Run native field checks and verify migration import paths."""
+        return [
+            *super().check(**kwargs),
+            *check_migration_classes(self, self.schema, self.adapter),
+        ]
 
     def deconstruct(self) -> tuple[str, str, Sequence[Any], dict[str, Any]]:
         name, path, args, kwargs = super().deconstruct()

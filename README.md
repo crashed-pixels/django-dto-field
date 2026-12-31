@@ -207,6 +207,12 @@ Value annotations remain strict.
 
 The default adapter supports dataclasses and dictionaries. Dataclasses require an explicit, importable `schema` class. Dictionaries have no declared member schema, but the field still checks that they can be converted to JSON-compatible data.
 
+Run `python manage.py check` before generating migrations. Both fields report
+`django_dto_field.E001` for a schema or `django_dto_field.E002` for an adapter
+that Django cannot import by its qualified name. Move function-local classes
+to an importable module. Nested classes work when the enclosing class is
+importable. Keep these paths available while older migrations reference them.
+
 If you would like support for another DTO type, please open an issue in the [issue tracker](https://github.com/crashed-pixels/django-dto-field/issues). You can also provide an importable `adapter=` class implementing `DTOAdapter` from `django_dto_field.adapters.base`. Pull requests are welcome!
 
 ### Unknown fields during schema changes
