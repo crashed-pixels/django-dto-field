@@ -17,7 +17,7 @@ from django_dto_field.exceptions.base import (
     SerializationError,
 )
 
-_SCALAR_TYPES = (str, int, bool, float, type(None))
+_OTHER_SCALAR_TYPES = (bool, float, type(None))
 
 
 def _string_key(key: object, path: Path) -> str:
@@ -56,7 +56,8 @@ def _reject_normalized_key_collisions(  # noqa: WPS210
 def _is_scalar(node: object) -> bool:
     """Recognize built-in scalar leaves."""
     # Exact types preserve traversal for subclasses that can be dataclasses.
-    return type(node) in _SCALAR_TYPES  # noqa: WPS516
+    kind = type(node)
+    return kind is str or kind is int or kind in _OTHER_SCALAR_TYPES
 
 
 def _mapping_needs_nested_checks(node: dict[Any, Any], path: Path) -> bool:
@@ -72,31 +73,33 @@ def _mapping_needs_nested_checks(node: dict[Any, Any], path: Path) -> bool:
 
 
 class _KeyCollisionCheck:
-    """Reuse field names only for the duration of one DTO dump."""
+    """Recognize previously inspected dataclasses for one DTO dump."""
 
     def __init__(self) -> None:
         self._names: dict[int, tuple[str, ...]] = {}
 
     def check(self, node: object, path: Path = ()) -> None:
+        identity = id(type(node))
+        names = self._names.get(identity)
+        if names is not None:
+            self._dataclass(node, names, path)
+            return
         if isinstance(node, dict):
             if _mapping_needs_nested_checks(node, path):
                 self._children(node.items(), path)
         elif isinstance(node, (list, tuple)):
             self._children(enumerate(node), path)
         elif is_dataclass(node) and not isinstance(node, type):
-            self._dataclass(node, path)
+            names = tuple(field.name for field in fields(node))
+            self._names[identity] = names
+            self._dataclass(node, names, path)
 
     def _children(self, pairs: Iterable[tuple[object, object]], path: Path) -> None:
         for key, child in pairs:
             if not _is_scalar(child):
                 self.check(child, (*path, ("key", key)))
 
-    def _dataclass(self, node: Any, path: Path) -> None:
-        identity = id(type(node))
-        names = self._names.get(identity)
-        if names is None:
-            names = tuple(field.name for field in fields(node))
-            self._names[identity] = names
+    def _dataclass(self, node: object, names: tuple[str, ...], path: Path) -> None:
         for name in names:
             member = getattr(node, name)
             if not _is_scalar(member):

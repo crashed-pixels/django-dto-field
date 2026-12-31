@@ -345,17 +345,38 @@ class KeyBag:
 
 
 def test_repeated_dataclasses_share_field_inspection_within_one_dump():
-    from dataclasses import fields
+    from dataclasses import fields, is_dataclass
 
+    converter = DTOConverter(dict)
     rows = [KeyBag({"name": "Ada"}), KeyBag({"name": "Max"})]
-    with patch("django_dto_field.adapters.msgspec.fields", wraps=fields) as inspect:
-        data = DTOConverter(dict).to_data({"rows": rows})
-    assert data["rows"][1] == {"payload": {"name": "Max"}}
-    assert inspect.call_count == 1
-    rows[1].payload = {1: True, "1": False}
+    with (
+        patch("django_dto_field.adapters.msgspec.fields", wraps=fields) as inspect,
+        patch(
+            "django_dto_field.adapters.msgspec.is_dataclass", wraps=is_dataclass
+        ) as classify,
+    ):
+        data = converter.to_data({"rows": rows})
+        assert data["rows"][1] == {"payload": {"name": "Max"}}
+        assert inspect.call_count == classify.call_count == 1
+        rows[1].payload = {1: True, "1": False}
+        with pytest.raises(SerializationError) as error:
+            converter.to_data({"rows": rows})
+        assert inspect.call_count == classify.call_count == 2
+    assert "['rows'][1].payload" in str(error.value)
+
+
+def test_mixed_rows_check_subclass_members_with_unhashable_metaclass():
+    class UnhashableMeta(type):
+        __hash__ = None
+
+    @dataclass
+    class ExtendedBag(KeyBag, metaclass=UnhashableMeta):
+        extra: dict
+
+    rows = [KeyBag({}), ExtendedBag({}, {}), 1, ExtendedBag({}, {1: True, "1": False})]
     with pytest.raises(SerializationError) as error:
         DTOConverter(dict).to_data({"rows": rows})
-    assert "['rows'][1].payload" in str(error.value)
+    assert "['rows'][3].extra" in str(error.value)
 
 
 def test_parent_collision_precedes_nested_collision():
