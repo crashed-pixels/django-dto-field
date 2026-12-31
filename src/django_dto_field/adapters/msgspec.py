@@ -79,27 +79,27 @@ class _KeyCollisionCheck:
         self._names: dict[int, tuple[str, ...]] = {}
 
     def check(self, node: object, path: Path = ()) -> None:
-        identity = id(type(node))
-        names = self._names.get(identity)
-        if names is not None:
-            self._dataclass(node, names, path)
-            return
         if isinstance(node, dict):
             if _mapping_needs_nested_checks(node, path):
                 self._children(node.items(), path)
         elif isinstance(node, (list, tuple)):
             self._children(enumerate(node), path)
-        elif is_dataclass(node) and not isinstance(node, type):
-            names = tuple(field.name for field in fields(node))
-            self._names[identity] = names
-            self._dataclass(node, names, path)
+        else:
+            self._dataclass(node, path)
 
     def _children(self, pairs: Iterable[tuple[object, object]], path: Path) -> None:
         for key, child in pairs:
             if not _is_scalar(child):
                 self.check(child, (*path, ("key", key)))
 
-    def _dataclass(self, node: object, names: tuple[str, ...], path: Path) -> None:
+    def _dataclass(self, node: object, path: Path) -> None:
+        identity = id(type(node))
+        names = self._names.get(identity)
+        if names is None:
+            if not is_dataclass(node) or isinstance(node, type):
+                return
+            names = tuple(field.name for field in fields(node))
+            self._names[identity] = names
         for name in names:
             member = getattr(node, name)
             if not _is_scalar(member):

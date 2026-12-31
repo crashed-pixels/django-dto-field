@@ -344,6 +344,15 @@ class KeyBag:
     payload: dict
 
 
+def test_plain_containers_skip_dataclass_cache_lookups():
+    payload = {"rows": [{"items": (1, 2)}]}
+    with patch(
+        "django_dto_field.adapters.msgspec.id", create=True, wraps=id
+    ) as identity:
+        DTOConverter(dict).to_data(payload)
+    identity.assert_not_called()
+
+
 def test_repeated_dataclasses_share_field_inspection_within_one_dump():
     from dataclasses import fields, is_dataclass
 
