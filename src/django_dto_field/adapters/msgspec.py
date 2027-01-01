@@ -72,7 +72,7 @@ def _mapping_needs_nested_checks(node: dict[Any, Any], path: Path) -> bool:
 
 
 class _KeyCollisionCheck:
-    """Reuse field names only for the duration of one DTO dump."""
+    """Recognize previously inspected dataclasses for one DTO dump."""
 
     def __init__(self) -> None:
         self._names: dict[int, tuple[str, ...]] = {}
@@ -83,7 +83,7 @@ class _KeyCollisionCheck:
                 self._children(node.items(), path)
         elif isinstance(node, (list, tuple)):
             self._children(enumerate(node), path)
-        elif is_dataclass(node) and not isinstance(node, type):
+        else:
             self._dataclass(node, path)
 
     def _children(self, pairs: Iterable[tuple[object, object]], path: Path) -> None:
@@ -91,10 +91,12 @@ class _KeyCollisionCheck:
             if not _is_scalar(child):
                 self.check(child, (*path, ("key", key)))
 
-    def _dataclass(self, node: Any, path: Path) -> None:
+    def _dataclass(self, node: object, path: Path) -> None:
         identity = id(type(node))
         names = self._names.get(identity)
         if names is None:
+            if not is_dataclass(node) or isinstance(node, type):
+                return
             names = tuple(field.name for field in fields(node))
             self._names[identity] = names
         for name in names:
